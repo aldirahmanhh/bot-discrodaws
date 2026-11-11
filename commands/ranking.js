@@ -1,5 +1,5 @@
 const handler = require("../Data/handlerData");
-const config = require("../Data/config");
+const guard = require("../lib/guard");
 const { buildLeaderboard } = require("../lib/leaderboard");
 
 module.exports = {
@@ -15,42 +15,17 @@ module.exports = {
                 });
             }
 
-            // Prioritas: channel tersimpan > config admin panel
-            let channelId = handler.getRankingChannel();
-            if (!channelId) {
-                channelId = config.getConfig().rankingChannelId;
-                handler.setRankingChannel(channelId);
-            }
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
-            const logChannel = await interaction.guild.channels.fetch(channelId).catch(() => null);
-            if (!logChannel || !logChannel.isTextBased()) {
-                return interaction.editReply({
-                    content: "❌ Channel leaderboard not found."
-                });
-            }
+            // Leaderboard permanent ada di board announcement gabungan
+            // (admin/handlerBoard.js). /ranking cukup menampilkan preview
+            // ephemeral untuk dirinya sendiri, tanpa menulis pesan baru.
+            const payload = buildLeaderboard(handler.getAllHandlers(), {
+                ephemeral: true
+            });
 
-            const payload = buildLeaderboard(handler.getAllHandlers());
-
-            // Edit pesan leaderboard lama, atau buat baru.
-            const messageId = handler.getRankingMessage();
-            let edited = false;
-
-            if (messageId) {
-                const oldMessage = await logChannel.messages.fetch(messageId).catch(() => null);
-                if (oldMessage) {
-                    await oldMessage.edit(payload).catch(err => {
-                        console.log("⚠️ Gagal edit leaderboard message, buat baru:", err.message);
-                    });
-                    edited = Boolean(await oldMessage.fetch(true).catch(() => null)) && !oldMessage.deleted;
-                }
-            }
-
-            if (!edited) {
-                const msg = await logChannel.send(payload);
-                handler.setRankingMessage(msg.id);
-            }
-
-            await interaction.editReply({ content: "✅ Leaderboard updated." });
+            await interaction.editReply(payload);
 
         } catch (error) {
             console.error("❌ RANKING ERROR:", error);

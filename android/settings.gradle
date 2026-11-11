@@ -1,0 +1,31 @@
+// Proyek Android untuk menjalankan bot di dalam HP (bukan Termux, bukan mirroring).
+// Modul nodejs-mobile disertakan sebagai submodule terpisah saat build — lihat
+// android/README.md. Kalau modul belum ada, Gradle tetap bisa sync (dependencies
+// di-guard di build.gradle modul app).
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "BotBarokah"
+include(":app")
+
+// nodejs-mobile disertakan sebagai modul Gradle kalau sudah di-clone.
+// Path: android/nodejs-mobile/android (lihat scripts/fetch-nodejs-mobile.sh)
+def nodejsMobileDir = new File(rootDir, "nodejs-mobile/android")
+if (nodejsMobileDir.exists()) {
+    include(":nodejs-mobile")
+    project(":nodejs-mobile").projectDir = nodejsMobileDir
+}

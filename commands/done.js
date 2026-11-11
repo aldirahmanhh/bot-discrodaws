@@ -1,6 +1,7 @@
 const { AttachmentBuilder } = require("discord.js");
 const handler = require("../Data/handlerData");
 const config = require("../Data/config");
+const guard = require("../lib/guard");
 const { card, COLORS } = require("../lib/card");
 const { emoji, setGuild } = require("../lib/emoji");
 
@@ -22,18 +23,18 @@ module.exports = {
 
             setGuild(interaction.guild);
 
-            const handlerRoleId = config.getConfig().handlerRoleId;
-            if (!interaction.member.roles.cache.has(handlerRoleId)) {
-                return interaction.editReply({
-                    content: "❌ Kamu belum punya role handler."
-                });
-            }
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
             const jobNumber = interaction.options.getInteger("job");
             const proof = interaction.options.getAttachment("proof");
 
-            if (!jobNumber || jobNumber < 1)
-                return interaction.editReply({ content: "❌ Pilih job yang valid." });
+            // Batas dari admin panel (default 2). Pilihan statis di
+            // deploy-commands hanya sampai 2, jadi nilai >2 tetap divalidasi
+            // di sini agar kuota slot tidak bisa dilampaui lewat input manual.
+            const limit = require("../Data/config").getMaxJobLimit();
+            if (!jobNumber || jobNumber < 1 || jobNumber > limit)
+                return interaction.editReply({ content: `❌ Pilih job yang valid (1–${limit}).` });
 
             if (!proof || !proof.contentType?.startsWith("image/"))
                 return interaction.editReply({ content: "❌ Wajib upload gambar bukti." });
@@ -73,7 +74,7 @@ module.exports = {
             });
 
             const payload = card({
-                heading: `## ${emoji("done")} Service By Barokah!`,
+                heading: `## ${emoji("done")} Service By AIO Helper!`,
                 thumbnail: interaction.user.displayAvatarURL({ extension: "png", size: 128 }),
                 fields: [
                     { label: `${emoji("user")} Customer`, value: `<@${customerId}>` },
@@ -85,27 +86,20 @@ module.exports = {
                 ],
                 lines: ["📷 **PROOF**\n> Service 100% Completed Successfully."],
                 images: [{ url: `attachment://${proofFile.name}` }],
-                footer: "Barokah • job selesai",
+                footer: "AIO Helper • job selesai",
                 color: COLORS.success
             });
 
             // Bukti dikirim sebagai attachment agar URL tidak kedaluwarsa.
             const sendPayload = { ...payload, files: [proofFile] };
 
-            const doneLogChannelId = config.getConfig().doneLogChannelId;
-            const logChannel = await interaction.guild.channels.fetch(doneLogChannelId).catch(() => null);
+            const logChannelId = config.getConfig().logChannelId;
+            const logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
             if (logChannel?.isTextBased()) {
                 await logChannel.send(sendPayload)
                     .catch(err => console.error("❌ Failed to send /done log (cek permission bot di channel):", err));
             } else {
-                console.warn(`⚠️ Done log channel tidak ditemukan: ${doneLogChannelId} (cek Done Log Channel ID di admin panel)`);
-            }
-
-            // Refresh leaderboard setelah job benar-benar dihapus.
-            try {
-                await handler.updateLeaderboardEmbed(interaction.guild);
-            } catch (err) {
-                console.log("⚠️ Failed to update leaderboard automatically:", err);
+                console.warn(`⚠️ Done log channel tidak ditemukan: ${logChannelId} (cek Log Channel ID di admin panel)`);
             }
 
             await interaction.editReply({ ...payload, files: [proofFile] });

@@ -1,5 +1,6 @@
 const handler = require("../Data/handlerData");
 const config = require("../Data/config");
+const guard = require("../lib/guard");
 const { card, COLORS } = require("../lib/card");
 
 /** Ikon status slot job. */
@@ -23,12 +24,8 @@ module.exports = {
                 });
             }
 
-            const handlerRoleId = config.getConfig().handlerRoleId;
-            if (!interaction.member.roles.cache.has(handlerRoleId)) {
-                return interaction.editReply({
-                    content: "❌ Kamu belum punya role handler."
-                });
-            }
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
             const handlerData = handler.getHandler(interaction.user.id);
 
@@ -70,7 +67,7 @@ module.exports = {
             const updatedMax = updatedData.maxJob;
 
             const payload = card({
-                heading: "## ✅ Service By Barokah!",
+                heading: "## ✅ Service By AIO Helper!",
                 thumbnail: interaction.user.displayAvatarURL({ extension: "png", size: 128 }),
                 fields: [
                     { label: "👤 Customer", value: `${customer}` },
@@ -83,11 +80,11 @@ module.exports = {
                 lines: [
                     "> Service Now Process.\n> Service sudah diterima. Handler akan /done setelah selesai."
                 ],
-                footer: "Barokah • job tercatat",
+                footer: "AIO Helper • job tercatat",
                 color: COLORS.primary
             });
 
-            const logChannelId = config.getConfig().takeLogChannelId;
+            const logChannelId = config.getConfig().logChannelId;
             const logChannel = await interaction.guild.channels.fetch(logChannelId).catch(() => null);
 
             if (logChannel && logChannel.isTextBased()) {

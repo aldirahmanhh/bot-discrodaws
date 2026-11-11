@@ -1,11 +1,38 @@
+/**
+ * deploy-commands.js — daftarkan slash command ke Discord.
+ *
+ * Dipakai dua cara:
+ *   1. Manual:  node deploy-commands.js
+ *   2. Otomatis saat mode host Android (index.js memanggilnya sekali di start
+ *      supaya user tidak perlu akses terminal).
+ */
 require("dotenv").config();
-const { REST, Routes, SlashCommandBuilder, ApplicationCommandOptionType, ChannelType } = require("discord.js");
+const { REST, Routes, SlashCommandBuilder, ChannelType } = require("discord.js");
+const config = require("./Data/config");
+
+// Discord membatasi 25 pilihan per option. Batas max job di aplikasi 10, jadi
+// aman. Pilihan /done dibuat mengikuti batas dari admin panel supaya handler
+// bisa memilih job ke-3, ke-4, dst. setelah batasnya dinaikkan.
+const MAX_JOB_LIMIT = config.HARD_MAX_JOB;
+
+/** Pilihan "Job 1..N" mengikuti batas yang aktif di config. */
+function jobChoices() {
+    const limit = Math.min(config.getMaxJobLimit(), MAX_JOB_LIMIT);
+    return Array.from({ length: limit }, (_, i) => ({
+        name: `Job ${i + 1}`,
+        value: i + 1
+    }));
+}
+
+// deploy-commands bisa dijalankan mandiri (tanpa index.js), jadi config perlu
+// dimuat sendiri. Kalau sudah dimuat, loadConfig() aman dipanggil ulang.
+config.loadConfig();
 
 const commands = [
-    // /menu tanpa input
+    // /help tanpa input
     new SlashCommandBuilder()
-        .setName("menu")
-        .setDescription("Show Menu Bot."),
+        .setName("help")
+        .setDescription("Show command list."),
 
     // /join dengan 2 input
     new SlashCommandBuilder()
@@ -47,30 +74,27 @@ const commands = [
                 .setRequired(true)
         )
         .addUserOption(option =>
-    option
-        .setName("customer")
-        .setDescription("Tag Account Customer")
-        .setRequired(true)
+            option
+                .setName("customer")
+                .setDescription("Tag Account Customer")
+                .setRequired(true)
         ),
 
-// /done dengan 2 input wajib
-new SlashCommandBuilder()
-    .setName("done")
-    .setDescription("Done job")
-    .addIntegerOption(option =>
-        option.setName("job")
-            .setDescription("Select Completed Jobs.")
-            .setRequired(true)
-            .addChoices(
-                { name: "Job 1", value: 1 },
-                { name: "Job 2", value: 2 }
-            )
-    )
-    .addAttachmentOption(option =>
-        option.setName("proof")
-            .setDescription("Upload A Photo Of Proof Of Job Completion.")
-            .setRequired(true)
-    ),
+    // /done dengan 2 input wajib
+    new SlashCommandBuilder()
+        .setName("done")
+        .setDescription("Done job")
+        .addIntegerOption(option =>
+            option.setName("job")
+                .setDescription("Select Completed Jobs.")
+                .setRequired(true)
+                .addChoices(...jobChoices())
+        )
+        .addAttachmentOption(option =>
+            option.setName("proof")
+                .setDescription("Upload A Photo Of Proof Of Job Completion.")
+                .setRequired(true)
+        ),
 
     // /status tanpa input
     new SlashCommandBuilder()
@@ -82,39 +106,6 @@ new SlashCommandBuilder()
         .setName("ranking")
         .setDescription("See Rank Handler"),
 
-    new SlashCommandBuilder()
-        .setName("sticky")
-        .setDescription("Sticky note: catatan yang selalu menempel di dasar channel")
-        .addSubcommand(sub =>
-            sub.setName("set")
-                .setDescription("Pasang atau perbarui sticky note")
-                .addStringOption(option =>
-                    option.setName("content")
-                        .setDescription("Isi catatan (markdown didukung)")
-                        .setRequired(true)
-                        .setMaxLength(2000)
-                )
-                .addChannelOption(option =>
-                    option.setName("channel")
-                        .setDescription("Channel target (default: channel ini)")
-                        .addChannelTypes(ChannelType.GuildText)
-                        .setRequired(false)
-                )
-        )
-        .addSubcommand(sub =>
-            sub.setName("remove")
-                .setDescription("Hapus sticky note dari channel")
-                .addChannelOption(option =>
-                    option.setName("channel")
-                        .setDescription("Channel target (default: channel ini)")
-                        .addChannelTypes(ChannelType.GuildText)
-                        .setRequired(false)
-                )
-        )
-        .addSubcommand(sub =>
-            sub.setName("list")
-                .setDescription("Lihat daftar channel yang punya sticky")
-        ),
 
     // /autopost dengan opsi channel target (owner-only di handler)
     new SlashCommandBuilder()
@@ -129,22 +120,38 @@ new SlashCommandBuilder()
         ),
 ].map(cmd => cmd.toJSON());
 
-const rest = new REST({ version: "10" }).setToken(process.env.TOKEN);
+/**
+ * Kirim definisi command ke Discord.
+ * @param {{quiet?: boolean}} opts
+ * @returns {Promise<boolean>} true kalau berhasil
+ */
+async function deployCommands(opts = {}) {
+    if (!process.env.TOKEN || !process.env.CLIENT_ID || !process.env.GUILD_ID) {
+        if (!opts.quiet) {
+            console.error("❌ Env belum lengkap. Butuh: TOKEN, CLIENT_ID, GUILD_ID");
+        }
+        return false;
+    }
 
-if (!process.env.TOKEN || !process.env.CLIENT_ID || !process.env.GUILD_ID) {
-    console.error("❌ Env belum lengkap. Butuh: TOKEN, CLIENT_ID, GUILD_ID");
-    process.exit(1);
-}
-
-(async () => {
+    const rest = new REST({ version: "10" }).setToken(process.env.TOKEN);
     try {
-        console.log("Deploying commands...");
+        if (!opts.quiet) console.log("Deploying commands...");
         await rest.put(
             Routes.applicationGuildCommands(process.env.CLIENT_ID, process.env.GUILD_ID),
             { body: commands }
         );
         console.log("✅ Semua commands berhasil di-deploy!");
+        return true;
     } catch (err) {
-        console.error(err);
+        // Mode host: jangan hentikan bot hanya karena deploy gagal (mis. rate limit).
+        console.error("❌ Deploy commands gagal:", err.message);
+        return false;
     }
-})();
+}
+
+module.exports = { deployCommands, commands };
+
+// Dijalankan langsung (bukan di-require) → mode CLI.
+if (require.main === module) {
+    deployCommands().then(ok => { if (!ok) process.exitCode = 1; });
+}

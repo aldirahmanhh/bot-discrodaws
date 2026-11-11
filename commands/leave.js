@@ -1,4 +1,5 @@
 const handler = require("../Data/handlerData");
+const guard = require("../lib/guard");
 const { card, COLORS } = require("../lib/card");
 const { emoji, setGuild } = require("../lib/emoji");
 
@@ -10,12 +11,24 @@ module.exports = {
         try {
             await interaction.deferReply();
 
-            if (interaction.guild) setGuild(interaction.guild);
+            if (!interaction.guild) {
+                return interaction.editReply({ content: "❌ Command ini hanya bisa dipakai di server." });
+            }
+
+            setGuild(interaction.guild);
+
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
             const allHandlers = handler.getAllHandlers();
             const data = allHandlers[interaction.user.id];
 
-            if (!data) {
+            // Entry sisa dari leave sebelumnya (maxJob 0, tanpa job/service)
+            // dianggap belum join — jangan biarkan /leave "sukses" dua kali.
+            const actuallyJoined = data
+                && (data.maxJob > 0 || (data.jobs && data.jobs.length > 0) || (data.services && data.services.length > 0));
+
+            if (!actuallyJoined) {
                 return interaction.editReply(card({
                     heading: `## ${emoji("error")} Leave Gagal`,
                     lines: ["Kamu belum join sebagai handler, jadi tidak bisa leave."],
@@ -23,20 +36,15 @@ module.exports = {
                 }));
             }
 
-            const currentTotalDone = data.totalDone || 0;
-            const currentJob = data.currentJob || data.jobs.length || 0;
-            const newTotalDone = currentJob > 0
-                ? Math.max(0, currentTotalDone - currentJob)
-                : currentTotalDone;
+            // Mutasi lewat handlerData.leaveHandler: data tersimpan DAN board
+            // announcement diberi tahu (notifyBoardChanged) — dulu /leave
+            // menyunting data langsung sehingga board tidak pernah update.
+            const result = handler.leaveHandler(interaction.user.id);
 
-            data.totalDone = newTotalDone;
-            data.jobs = [];
-            data.maxJob = 0;
-            data.currentJob = 0;
-            data.services = [];
-            handler.saveData();
+            const newTotalDone = result.totalDone;
+            const currentJob = result.currentJob;
+            const deducted = result.deducted;
 
-            const deducted = currentJob > 0;
 
             const payload = card({
                 heading: `## ${emoji("done")} Handler Left`,
@@ -50,7 +58,7 @@ module.exports = {
                         ? `⚠️ ${currentJob} job yang belum selesai dipotong dari Total Done.`
                         : "> Semua job sudah selesai, Total Done tidak berubah."
                 ],
-                footer: "Barokah • status handler dilepas",
+                footer: "AIO Helper • status handler dilepas",
                 color: deducted ? COLORS.danger : COLORS.muted
             });
 

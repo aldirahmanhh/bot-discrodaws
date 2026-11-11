@@ -1,8 +1,15 @@
-// ===== Bot Barokah Admin Panel =====
+// ===== AIO Helper Admin Panel =====
 (() => {
     "use strict";
 
-    const SETTINGS_FIELDS = ["handlerRoleId", "takeLogChannelId", "doneLogChannelId", "rankingChannelId"];
+    // Field ID utama yang berada di dalam <form id="settings-form">.
+    // announcementChannelId TIDAK di sini: input-nya berada di panel terpisah dan
+    // dikelola oleh status-channel-form (lihat loadStatusBoard).
+    const SETTINGS_FIELDS = ["handlerRoleId", "logChannelId"];
+
+    // Emoji grup status board (key sama dengan Data/config.js EMOJI_KEYS).
+    const EMOJI_FIELDS = ["ready", "busy", "full", "offline"];
+    const EMOJI_FALLBACK = { ready: "🟢", busy: "🟡", full: "🔴", offline: "❌" };
 
     const el = {
         loginView: document.getElementById("login-view"),
@@ -17,6 +24,22 @@
         settingsForm: document.getElementById("settings-form"),
         settingsReload: document.getElementById("settings-reload"),
         settingsStatus: document.getElementById("settings-status"),
+        statusBoardBadge: document.getElementById("status-board-badge"),
+        statusBoardMeta: document.getElementById("status-board-meta"),
+        statusBoardPublish: document.getElementById("status-board-publish"),
+        statusBoardDetach: document.getElementById("status-board-detach"),
+        statusChannelForm: document.getElementById("status-channel-form"),
+        statusChannelInput: document.getElementById("announcementChannelId"),
+        statusChannelReload: document.getElementById("status-channel-reload"),
+        statusChannelStatus: document.getElementById("status-channel-status"),
+        statusEmojiForm: document.getElementById("status-emoji-form"),
+        statusEmojiReset: document.getElementById("status-emoji-reset"),
+        statusEmojiStatus: document.getElementById("status-emoji-status"),
+        statusNoteForm: document.getElementById("status-note-form"),
+        statusNoteInput: document.getElementById("status-note"),
+        statusNoteReset: document.getElementById("status-note-reset"),
+        statusNoteStatus: document.getElementById("status-note-status"),
+        statusNoteCount: document.getElementById("status-note-count"),
         handlersList: document.getElementById("handlers-list"),
         handlersReload: document.getElementById("handlers-reload"),
         backupBtn: document.getElementById("backup-btn"),
@@ -95,6 +118,9 @@
         apBannerUrl: document.getElementById("ap-banner-url"),
         apWhitelistRole: document.getElementById("ap-whitelist-role"),
         apSetupRole: document.getElementById("ap-setup-role"),
+        apPaymentEnabled: document.getElementById("ap-payment-enabled"),
+        apPaymentChannel: document.getElementById("ap-payment-channel"),
+        apPaymentMessage: document.getElementById("ap-payment-message"),
         apSettingsReload: document.getElementById("ap-settings-reload"),
         apSettingsStatus: document.getElementById("ap-settings-status")
     };
@@ -182,6 +208,62 @@
         }
     });
 
+    // ================= LOGIN OWNER (ID DISCORD) =================
+    // Tombol rahasia: buka panel dengan ?owner=1, atau klik 5x judul login.
+    const ownerForm = document.getElementById("owner-login-form");
+    const ownerInput = document.getElementById("owner-id");
+    const ownerError = document.getElementById("owner-login-error");
+    const loginTitle = document.getElementById("login-title");
+
+    function revealOwnerLogin() {
+        if (ownerForm) ownerForm.classList.remove("hidden");
+    }
+
+    if (new URLSearchParams(location.search).get("owner") === "1") {
+        revealOwnerLogin();
+    }
+
+    if (loginTitle) {
+        let clicks = 0;
+        let timer = null;
+        loginTitle.addEventListener("click", () => {
+            clicks += 1;
+            clearTimeout(timer);
+            // Reset hitungan kalau berhenti klik 1,2 detik.
+            timer = setTimeout(() => { clicks = 0; }, 1200);
+            if (clicks >= 5) {
+                clicks = 0;
+                revealOwnerLogin();
+                ownerInput?.focus();
+            }
+        });
+    }
+
+    if (ownerForm) {
+        ownerForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            ownerError.textContent = "";
+
+            const id = ownerInput.value.trim();
+            if (!/^\d{5,25}$/.test(id)) {
+                ownerError.textContent = "ID Discord harus angka.";
+                return;
+            }
+
+            try {
+                await api("/api/login/discord", {
+                    method: "POST",
+                    body: JSON.stringify({ userId: id })
+                });
+                ownerInput.value = "";
+                showView("dashboard");
+                initDashboard();
+            } catch (err) {
+                ownerError.textContent = err.message;
+            }
+        });
+    }
+
     el.logoutBtn.addEventListener("click", async () => {
         try { await api("/api/logout", { method: "POST" }); } catch { /* abaikan */ }
         showView("login");
@@ -205,10 +287,31 @@
     // ================= SETTINGS =================
     async function loadSettings() {
         try {
-            const { data } = await api("/api/config");
+            const { data, maxJobLimit, maxJobRange } = await api("/api/config");
             for (const field of SETTINGS_FIELDS) {
                 document.getElementById(field).value = data[field] || "";
             }
+
+            // Batas max job: tampilkan nilai aktif + sesuaikan rentang input
+            // dengan yang dilaporkan server (MIN/MAX di Data/config.js).
+            const limitInput = document.getElementById("maxJobLimit");
+            if (limitInput) {
+                if (maxJobLimit != null) limitInput.value = maxJobLimit;
+                if (maxJobRange) {
+                    limitInput.min = maxJobRange.min;
+                    limitInput.max = maxJobRange.max;
+                }
+            }
+
+            // Input MAX JOB di form edit handler ikut batas yang sama,
+            // kalau tidak admin bisa mengisi angka yang ditolak server.
+            if (maxJobLimit != null) {
+                const editMax = el.editMaxJob;
+                if (editMax) editMax.max = maxJobLimit;
+                const editMaxLabel = document.getElementById("edit-maxJob-max");
+                if (editMaxLabel) editMaxLabel.textContent = String(maxJobLimit);
+            }
+
             el.connStatus.textContent = "ONLINE";
         } catch (err) {
             if (err.status === 401) return showView("login");
@@ -227,10 +330,13 @@
         }
 
         try {
-            await api("/api/config", { method: "PUT", body: JSON.stringify(payload) });
+            const result = await api("/api/config", { method: "PUT", body: JSON.stringify(payload) });
             el.settingsStatus.textContent = "✅ Pengaturan berhasil disimpan.";
             el.settingsStatus.className = "status-msg ok";
             showToast("Pengaturan tersimpan");
+            // announcementChannelId berubah → indikator board ikut disegarkan.
+            if (result.statusBoard) renderBoardState(result.statusBoard);
+            else await loadStatusBoard();
         } catch (err) {
             if (err.status === 401) return showView("login");
             el.settingsStatus.textContent = `❌ ${err.message}`;
@@ -239,6 +345,277 @@
     });
 
     el.settingsReload.addEventListener("click", loadSettings);
+
+    // Batas max job — form sendiri agar tidak tercampur payload ID channel.
+    const maxJobForm = document.getElementById("max-job-form");
+    const maxJobInput = document.getElementById("maxJobLimit");
+    const maxJobStatus = document.getElementById("max-job-status");
+
+    if (maxJobForm) {
+        maxJobForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            maxJobStatus.textContent = "";
+
+            const value = Number(maxJobInput.value);
+            const min = Number(maxJobInput.min);
+            const max = Number(maxJobInput.max);
+
+            if (!Number.isInteger(value) || value < min || value > max) {
+                maxJobStatus.textContent = `❌ Isi angka bulat ${min}–${max}.`;
+                maxJobStatus.className = "status-msg err";
+                return;
+            }
+
+            try {
+                const res = await api("/api/config/max-job", {
+                    method: "PUT",
+                    body: JSON.stringify({ maxJobLimit: value })
+                });
+                const saved = res.data ? res.data.maxJobLimit : value;
+                maxJobInput.value = saved;
+
+                if (res.warning) {
+                    // Bot offline → pilihan /done di Discord masih versi lama.
+                    maxJobStatus.textContent = `⚠️ Batas disimpan: ${saved}, tapi ${res.warning}`;
+                    maxJobStatus.className = "status-msg warn";
+                    showToast(`Tersimpan: ${saved} — command perlu restart bot`);
+                } else {
+                    maxJobStatus.textContent = `✅ Batas max job disimpan: ${saved}. Pilihan /done ikut diperbarui.`;
+                    maxJobStatus.className = "status-msg ok";
+                    showToast(`Max job maksimal: ${saved}`);
+                }
+            } catch (err) {
+                if (err.status === 401) return showView("login");
+                maxJobStatus.textContent = `❌ ${err.message}`;
+                maxJobStatus.className = "status-msg err";
+            }
+        });
+    }
+
+    // ================= STATUS BOARD (ANNOUNCEMENT HANDLER) =================
+    function emojiInput(key) {
+        return document.getElementById(`emoji-${key}`);
+    }
+
+    /** Tampilkan status board: badge AKTIF / BELUM DIPASANG / NONAKTIF + meta. */
+    function renderBoardState(data) {
+        const board = data || {};
+        const hasChannel = Boolean(board.channelId);
+
+        let label, cls;
+        if (!hasChannel) {
+            label = "NONAKTIF — CHANNEL BELUM DIISI";
+            cls = "badge-off";
+        } else if (board.messageId) {
+            label = "AKTIF";
+            cls = "badge-on";
+        } else {
+            label = "BELUM DIPASANG";
+            cls = "badge-wait";
+        }
+
+        el.statusBoardBadge.textContent = label;
+        el.statusBoardBadge.className = `badge ${cls}`;
+
+        const parts = [];
+        if (board.channelId) parts.push(`channel ${board.channelId}`);
+        if (board.messageId) parts.push(`pesan ${board.messageId}`);
+        if (board.lastPublishAt) {
+            parts.push(`update ${new Date(board.lastPublishAt).toLocaleTimeString()}`);
+        }
+        if (board.lastError) parts.push(`⚠ ${board.lastError}`);
+        el.statusBoardMeta.textContent = parts.join(" · ");
+
+        for (const key of EMOJI_FIELDS) {
+            const input = emojiInput(key);
+            if (!input) continue;
+            const value = (board.emoji && board.emoji[key]) || "";
+            // Isi hanya kalau nilainya beda dari default, supaya placeholder
+            // tetap menampilkan emoji default sebagai petunjuk.
+            input.value = value === EMOJI_FALLBACK[key] ? "" : value;
+            input.placeholder = EMOJI_FALLBACK[key];
+        }
+    }
+
+    async function loadStatusBoard() {
+        try {
+            const { data } = await api("/api/status-board");
+            renderBoardState(data);
+            // Isi input channel dari state server (bukan dari nilai lokal),
+            // supaya selalu mencerminkan apa yang benar-benar dibaca bot.
+            if (el.statusChannelInput) {
+                el.statusChannelInput.value = data.channelId || "";
+            }
+            // Catatan board: tampilkan teks efektif + simpan default untuk tombol reset.
+            if (el.statusNoteInput) {
+                el.statusNoteInput.value = data.note || "";
+                el.statusNoteDefault = data.noteDefault || "";
+                updateNoteCount();
+            }
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            el.statusBoardBadge.textContent = "GAGAL MEMUAT";
+            el.statusBoardBadge.className = "badge badge-off";
+            el.statusBoardMeta.textContent = err.message;
+        }
+    }
+
+    el.statusBoardPublish.addEventListener("click", async () => {        el.statusBoardPublish.disabled = true;
+        try {
+            const { data } = await api("/api/status-board/publish", { method: "POST" });
+            renderBoardState(data);
+            showToast("Status board diperbarui");
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            showToast(err.message, "err");
+            await loadStatusBoard();
+        } finally {
+            el.statusBoardPublish.disabled = false;
+        }
+    });
+
+    el.statusBoardDetach.addEventListener("click", async () => {
+        if (!confirm("Hapus pesan board status dari channel? Data handler tidak terpengaruh.")) return;
+        el.statusBoardDetach.disabled = true;
+        try {
+            const { data } = await api("/api/status-board", { method: "DELETE" });
+            renderBoardState(data.board);
+            showToast(data.deleted ? "Board dicabut" : "Board dicabut (pesan tidak ditemukan)");
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            showToast(err.message, "err");
+        } finally {
+            el.statusBoardDetach.disabled = false;
+        }
+    });
+
+    // ===== Form CHANNEL status board =====
+    // Input ini sengaja punya form sendiri: ia berada di panel terpisah dari
+    // settings-form, sehingga kalau digabung, tombol SIMPAN KONFIGURASI tidak
+    // akan pernah mengirim nilainya (bug "announcement nonaktif padahal ID
+    // sudah diisi").
+    if (el.statusChannelForm) {
+        el.statusChannelForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            el.statusChannelStatus.textContent = "";
+
+            const value = el.statusChannelInput.value.trim();
+            if (value !== "" && !/^\d{5,25}$/.test(value)) {
+                el.statusChannelStatus.textContent = "❌ Channel ID harus berupa angka (ID Discord).";
+                el.statusChannelStatus.className = "status-msg err";
+                return;
+            }
+
+            try {
+                // Kirim HANYA announcementChannelId supaya field lain tidak tertimpa.
+                const result = await api("/api/config", {
+                    method: "PUT",
+                    body: JSON.stringify({ announcementChannelId: value })
+                });
+                if (result.statusBoard) renderBoardState(result.statusBoard);
+                else await loadStatusBoard();
+
+                el.statusChannelStatus.textContent = value === ""
+                    ? "✅ Channel dikosongkan — board dinonaktifkan."
+                    : "✅ Channel tersimpan. Tekan REFRESH SEKARANG untuk memasang board.";
+                el.statusChannelStatus.className = "status-msg ok";
+                showToast("Channel status tersimpan");
+            } catch (err) {
+                if (err.status === 401) return showView("login");
+                el.statusChannelStatus.textContent = `❌ ${err.message}`;
+                el.statusChannelStatus.className = "status-msg err";
+            }
+        });
+    }
+
+    if (el.statusChannelReload) {
+        el.statusChannelReload.addEventListener("click", loadStatusBoard);
+    }
+
+    // ===== Catatan board (editable, tidak hardcoded di kode) =====
+    function updateNoteCount() {
+        if (el.statusNoteCount && el.statusNoteInput) {
+            el.statusNoteCount.textContent = String(el.statusNoteInput.value.length);
+        }
+    }
+
+    if (el.statusNoteInput) {
+        el.statusNoteInput.addEventListener("input", updateNoteCount);
+    }
+
+    async function saveStatusNote(text, { reset } = {}) {
+        try {
+            const { data } = await api("/api/status-board/note", {
+                method: "PUT",
+                // reset:true → hapus override, builder kembali pakai NOTE_DEFAULT.
+                body: JSON.stringify(reset ? { reset: true } : { note: text })
+            });
+            if (el.statusNoteInput) el.statusNoteInput.value = data.note || "";
+            updateNoteCount();
+            if (reset) {
+                el.statusNoteStatus.textContent = "✅ Catatan dikembalikan ke default.";
+            } else if ((data.note || "").trim() === "") {
+                el.statusNoteStatus.textContent = "✅ Catatan dikosongkan — blok catatan disembunyikan.";
+            } else {
+                el.statusNoteStatus.textContent = "✅ Catatan tersimpan.";
+            }
+            el.statusNoteStatus.className = "status-msg ok";
+            showToast(reset ? "Catatan direset" : "Catatan board tersimpan");
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            el.statusNoteStatus.textContent = `❌ ${err.message}`;
+            el.statusNoteStatus.className = "status-msg err";
+        }
+    }
+
+    if (el.statusNoteForm) {
+        el.statusNoteForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            saveStatusNote(el.statusNoteInput.value);
+        });
+    }
+
+    if (el.statusNoteReset) {
+        el.statusNoteReset.addEventListener("click", () => {
+            saveStatusNote(null, { reset: true });
+        });
+    }
+
+    async function saveStatusEmoji(overrides) {
+        try {
+            const { data } = await api("/api/status-board/emoji", {
+                method: "PUT",
+                body: JSON.stringify(overrides)
+            });
+            renderBoardState({ ...data.board, emoji: data.emoji });
+            el.statusEmojiStatus.textContent = "✅ Emoji grup tersimpan.";
+            el.statusEmojiStatus.className = "status-msg ok";
+            showToast("Emoji status tersimpan");
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            el.statusEmojiStatus.textContent = `❌ ${err.message}`;
+            el.statusEmojiStatus.className = "status-msg err";
+        }
+    }
+
+    if (el.statusEmojiForm) {
+        el.statusEmojiForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const payload = {};
+            for (const key of EMOJI_FIELDS) {
+                payload[key] = emojiInput(key) ? emojiInput(key).value.trim() : "";
+            }
+            saveStatusEmoji(payload);
+        });
+    }
+
+    if (el.statusEmojiReset) {
+        el.statusEmojiReset.addEventListener("click", () => {
+            const payload = {};
+            for (const key of EMOJI_FIELDS) payload[key] = "";
+            saveStatusEmoji(payload);
+        });
+    }
 
     // ================= HANDLERS =================
     async function loadHandlers() {
@@ -640,7 +1017,189 @@
         }
     });
 
-    el.sysReload.addEventListener("click", loadSystemInfo);
+    // ================= SUPERUSER =================
+    const superuserForm = document.getElementById("superuser-form");
+    const superuserIdInput = document.getElementById("superuser-id");
+    const superuserList = document.getElementById("superuser-list");
+    const superuserStatus = document.getElementById("superuser-status");
+
+    /** Render daftar ID akses penuh + tombol hapus. */
+    function renderSuperusers(data) {
+        if (!superuserList) return;
+        const ids = (data && data.ids) || [];
+        const locked = (data && data.protectedIds) || [];
+
+        superuserList.innerHTML = "";
+        ids.forEach((id) => {
+            const li = document.createElement("li");
+
+            const left = document.createElement("span");
+            left.textContent = id;
+            li.appendChild(left);
+
+            if (locked.includes(id)) {
+                const tag = document.createElement("span");
+                tag.className = "su-tag";
+                tag.textContent = "OWNER";
+                li.appendChild(tag);
+            } else {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "su-remove";
+                btn.textContent = "HAPUS";
+                btn.addEventListener("click", async () => {
+                    try {
+                        const res = await api(`/api/superusers/${id}`, { method: "DELETE" });
+                        renderSuperusers(res.data);
+                        superuserStatus.textContent = `✅ ${id} dihapus dari akses penuh.`;
+                        superuserStatus.className = "status-msg ok";
+                    } catch (err) {
+                        superuserStatus.textContent = `❌ ${err.message}`;
+                        superuserStatus.className = "status-msg err";
+                    }
+                });
+                li.appendChild(btn);
+            }
+
+            superuserList.appendChild(li);
+        });
+    }
+
+    async function loadSuperusers() {
+        if (!superuserList) return;
+        try {
+            const { data } = await api("/api/superusers");
+            renderSuperusers(data);
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+            superuserList.innerHTML = "";
+        }
+    }
+
+    if (superuserForm) {
+        superuserForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            superuserStatus.textContent = "";
+
+            const id = superuserIdInput.value.trim();
+            if (!/^\d{5,25}$/.test(id)) {
+                superuserStatus.textContent = "❌ ID Discord harus angka.";
+                superuserStatus.className = "status-msg err";
+                return;
+            }
+
+            try {
+                const res = await api("/api/superusers", {
+                    method: "POST",
+                    body: JSON.stringify({ userId: id })
+                });
+                superuserIdInput.value = "";
+                renderSuperusers(res.data);
+                superuserStatus.textContent = `✅ ${id} sekarang punya akses penuh.`;
+                superuserStatus.className = "status-msg ok";
+            } catch (err) {
+                superuserStatus.textContent = `❌ ${err.message}`;
+                superuserStatus.className = "status-msg err";
+            }
+        });
+    }
+
+    // ================= TUNNEL =================
+    const tunnelUrlEl = document.getElementById("tunnel-url");
+    const tunnelBadge = document.getElementById("tunnel-badge");
+    const tunnelStatus = document.getElementById("tunnel-status");
+    const tunnelStartBtn = document.getElementById("tunnel-start");
+    const tunnelStopBtn = document.getElementById("tunnel-stop");
+    const tunnelCopyBtn = document.getElementById("tunnel-copy");
+
+    /** Tampilkan status tunnel: badge, URL, tombol mana yang aktif. */
+    function renderTunnel(data) {
+        if (!tunnelUrlEl) return;
+        const active = Boolean(data && data.active && data.url);
+
+        tunnelUrlEl.textContent = active ? data.url : "—";
+        tunnelUrlEl.classList.toggle("empty", !active);
+
+        if (tunnelBadge) {
+            tunnelBadge.textContent = active ? "AKTIF" : "BELUM AKTIF";
+            tunnelBadge.className = "badge " + (active ? "s-ready" : "s-down");
+        }
+
+        if (tunnelStartBtn) tunnelStartBtn.disabled = active;
+        if (tunnelStopBtn) tunnelStopBtn.disabled = !active;
+        if (tunnelCopyBtn) tunnelCopyBtn.disabled = !active;
+    }
+
+    async function loadTunnel() {
+        if (!tunnelUrlEl) return;
+        try {
+            const { data } = await api("/api/tunnel");
+            renderTunnel(data);
+            if (data.lastError) {
+                tunnelStatus.textContent = `⚠️ ${data.lastError}`;
+                tunnelStatus.className = "status-msg warn";
+            }
+        } catch (err) {
+            if (err.status === 401) return showView("login");
+        }
+    }
+
+    if (tunnelStartBtn) {
+        tunnelStartBtn.addEventListener("click", async () => {
+            tunnelStatus.textContent = "Membuka tunnel…";
+            tunnelStatus.className = "status-msg";
+            tunnelStartBtn.disabled = true;
+            try {
+                const { data } = await api("/api/tunnel", { method: "POST", body: "{}" });
+                await loadTunnel();
+                tunnelStatus.textContent = `✅ Tunnel aktif: ${data.url}`;
+                tunnelStatus.className = "status-msg ok";
+                showToast("Tunnel aktif");
+            } catch (err) {
+                if (err.status === 401) return showView("login");
+                tunnelStatus.textContent = `❌ ${err.message}`;
+                tunnelStatus.className = "status-msg err";
+                tunnelStartBtn.disabled = false;
+            }
+        });
+    }
+
+    if (tunnelStopBtn) {
+        tunnelStopBtn.addEventListener("click", async () => {
+            try {
+                await api("/api/tunnel", { method: "DELETE" });
+                await loadTunnel();
+                tunnelStatus.textContent = "Tunnel ditutup.";
+                tunnelStatus.className = "status-msg ok";
+            } catch (err) {
+                if (err.status === 401) return showView("login");
+                tunnelStatus.textContent = `❌ ${err.message}`;
+                tunnelStatus.className = "status-msg err";
+            }
+        });
+    }
+
+    if (tunnelCopyBtn) {
+        tunnelCopyBtn.addEventListener("click", async () => {
+            const text = tunnelUrlEl.textContent || "";
+            if (!text || text === "—") return;
+            try {
+                await navigator.clipboard.writeText(text);
+                showToast("Link disalin");
+            } catch {
+                // WebView lama / tanpa izin clipboard → pakai cara lama.
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand("copy"); showToast("Link disalin"); }
+                catch { showToast("Gagal menyalin", "err"); }
+                document.body.removeChild(ta);
+            }
+        });
+    }
+
+    el.sysReload.addEventListener("click", () => { loadSystemInfo(); loadSuperusers(); loadTunnel(); });
 
     // ---- Polling lifecycle: hanya jalan saat tab SYSTEM aktif ----
     function onTabSwitch(tab) {
@@ -1473,6 +2032,9 @@
             el.apBannerUrl.value = data.bannerUrl || "";
             el.apWhitelistRole.value = data.whitelistRoleId || "";
             el.apSetupRole.value = data.setupRoleId || "";
+            el.apPaymentEnabled.checked = Boolean(data.paymentEnabled);
+            el.apPaymentChannel.value = data.paymentChannelId || "";
+            el.apPaymentMessage.value = data.paymentMessage || "";
             setApConfigStatus("", "ok", el.apSettingsStatus);
         } catch (err) {
             if (err.status === 401) return showView("login");
@@ -1488,7 +2050,10 @@
                 body: JSON.stringify({
                     bannerUrl: el.apBannerUrl.value.trim(),
                     whitelistRoleId: el.apWhitelistRole.value.trim(),
-                    setupRoleId: el.apSetupRole.value.trim()
+                    setupRoleId: el.apSetupRole.value.trim(),
+                    paymentEnabled: el.apPaymentEnabled.checked,
+                    paymentChannelId: el.apPaymentChannel.value.trim(),
+                    paymentMessage: el.apPaymentMessage.value.trim()
                 })
             });
             setApConfigStatus("✅ Settings panel disimpan", "ok", el.apSettingsStatus);
@@ -1505,7 +2070,10 @@
     function initDashboard() {
         loadVersion();
         loadSettings();
+        loadStatusBoard();
         loadHandlers();
+        loadSuperusers();
+        loadTunnel();
     }
 
     checkAuth();

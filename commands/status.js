@@ -1,40 +1,6 @@
 const handler = require("../Data/handlerData");
-const { card, COLORS } = require("../lib/card");
-
-function statusIcon(current, max) {
-    if (current === 0 && max === 0) return "❌";
-    if (current >= max && max !== 0) return "🔴";
-    if (current > 0) return "🟡";
-    return "🟢";
-}
-
-function buildStatusCard(entries) {
-    if (entries.length === 0) {
-        return card({
-            heading: "## 📊 Status Handler",
-            lines: ["Tidak ada handler yang aktif sekarang."],
-            footer: "Barokah • status handler",
-            color: COLORS.muted
-        });
-    }
-
-    const lines = entries.map(([userId, data]) => {
-        const max = Number(data.maxJob) || 0;
-        const current = Array.isArray(data.jobs) ? data.jobs.length : 0;
-        const readyJobs = data.services && data.services.length > 0
-            ? data.services.join(" / ")
-            : "Empty/Offline";
-
-        return `👤 <@${userId}>\n> ⏳ (${current}/${max}) ${statusIcon(current, max)} · 🛠 ${readyJobs}`;
-    });
-
-    return card({
-        heading: "## 📊 Status Handler",
-        lines,
-        footer: `Barokah • ${entries.length} handler terdaftar`,
-        color: COLORS.primary
-    });
-}
+const config = require("../Data/config");
+const { buildStatusBoard } = require("../lib/statusBoard");
 
 module.exports = {
     name: "status",
@@ -49,11 +15,19 @@ module.exports = {
                 });
             }
 
-            const entries = Object.entries(handler.getAllHandlers());
-            const payload = buildStatusCard(entries);
-            const ephemeral = payload.flags | 64;
+            // Builder yang sama dipakai board announcement (admin/handlerBoard.js),
+            // jadi tampilan /status dan board selalu konsisten — termasuk emoji
+            // grup yang dicustom dari admin panel.
+            const payload = buildStatusBoard(handler.getAllHandlers(), {
+                ephemeral: true,
+                emoji: config.getStatusEmoji(),
+                note: config.getStatusNoteForBoard()
+            });
 
-            await interaction.reply({ components: payload.components, flags: ephemeral });
+            await interaction.reply({
+                components: payload.components,
+                flags: payload.flags
+            });
 
         } catch (error) {
             console.error("STATUS ERROR:", error);

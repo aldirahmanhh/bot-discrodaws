@@ -36,3 +36,39 @@ Thumbs.db
 # Agent session logs (berisi riwayat percakapan & nilai rahasia)
 .omo/
 
+# Android build artifacts (project ada di android/)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/app/release/
+*.apk
+*.aab
+*.jks
+*.keystore
+android/keystore.properties
+
+# Android: runtime Node & hasil bundling bot
+android/.bundle-stage/
+android/nodejs-mobile/
+android/app/src/main/assets/bundle.zip
+android/app/src/main/assets/bundle-info.json
+
+
+# Android: runtime Node tertanam (besar, diambil via fetch-nodejs-mobile.sh)
+android/app/libnode/
+android/app/src/main/jniLibs/
+android/.nodejs-mobile-download/
+android/.cxx/
+android/app/.cxx/
+
+# Debug artifacts (sesi lokal)
+.shots/
+probe.js
+u3.xml
+u4.xml
+ui.xml
+ui2.xml
+ui_dump.xml

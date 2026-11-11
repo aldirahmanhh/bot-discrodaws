@@ -1,0 +1,92 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.barokah.bot'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.barokah.bot"
+        minSdk 24
+        targetSdk 35
+        versionCode 2
+        versionName "1.4.0"
+
+        // Node tertanam (libnode.so) tersedia untuk 3 ABI ini.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+
+        externalNativeBuild {
+            cmake {
+                // NDK 27 (r27) — versi yang terpasang di SDK.
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Signing manual: isi android/keystore.properties (lihat README).
+            // Tanpa itu, build release menghasilkan unsigned APK.
+            if (rootProject.file("keystore.properties").exists()) {
+                def props = new Properties()
+                rootProject.file("keystore.properties").withInputStream { props.load(it) }
+                signingConfigs {
+                    release {
+                        storeFile rootProject.file(props['storeFile'])
+                        storePassword props['storePassword']
+                        keyAlias props['keyAlias']
+                        keyPassword props['keyPassword']
+                    }
+                }
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            applicationIdSuffix ".debug"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Bot Node.js dibundel sebagai assets (diisi oleh scripts/bundle-bot.sh).
+    aaptOptions {
+        noCompress 'node', 'bundle'
+    }
+
+    packagingOptions {
+        jniLibs {
+            // nodejs-mobile membawa .so per-ABI; biarkan Gradle memilih.
+            useLegacyPackaging true
+        }
+        // libnode.so sudah disediakan sebagai prebuilt di jniLibs, dan CMake juga
+        // meng-import-nya. Hindari duplikat saat merge.
+        pickFirsts += ['lib/**/libnode.so', 'lib/**/libc++_shared.so']
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'com.google.android.material:material:1.12.0'
+
+    // Modul Node tertanam. Hanya dipakai kalau submodule sudah di-fetch
+    // (settings.gradle meng-include :nodejs-mobile secara kondisional).
+    if (findProject(':nodejs-mobile') != null) {
+        implementation project(':nodejs-mobile')
+    }
+}

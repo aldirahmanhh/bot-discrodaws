@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B0E11">
+
+    <!-- ================= LAYAR SETUP ================= -->
+    <LinearLayout
+        android:id="@+id/setup_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="BOT BAROKAH"
+            android:textColor="#FFB84C"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.12"
+            android:fontFamily="monospace" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="DISCORD BOT RUNNER — ON DEVICE"
+            android:textColor="#6B7280"
+            android:textSize="11sp"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.08"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:id="@+id/status_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="○ BERHENTI"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:fontFamily="monospace"
+            android:layout_marginBottom="4dp" />
+
+        <TextView
+            android:id="@+id/hint_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Belum dijalankan"
+            android:textColor="#9CA3AF"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:layout_marginBottom="14dp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView style="@style/Label" android:text="BOT TOKEN *" />
+                <EditText
+                    android:id="@+id/et_token"
+                    style="@style/Input"
+                    android:hint="MTIzNDU2Nzg5…"
+                    android:inputType="textPassword" />
+
+                <TextView style="@style/Label" android:text="APPLICATION ID (CLIENT_ID)" />
+                <EditText
+                    android:id="@+id/et_client_id"
+                    style="@style/Input"
+                    android:hint="123456789012345678"
+                    android:inputType="number" />
+
+                <TextView style="@style/Label" android:text="GUILD ID (SERVER)" />
+                <EditText
+                    android:id="@+id/et_guild_id"
+                    style="@style/Input"
+                    android:hint="123456789012345678"
+                    android:inputType="number" />
+
+                <TextView style="@style/Label" android:text="ADMIN PASSWORD (PANEL LOKAL)" />
+                <EditText
+                    android:id="@+id/et_admin_password"
+                    style="@style/Input"
+                    android:hint="password panel"
+                    android:inputType="textPassword" />
+
+                <TextView style="@style/Label" android:text="DATABASE URL (OPSIONAL)" />
+                <EditText
+                    android:id="@+id/et_database_url"
+                    style="@style/Input"
+                    android:hint="kosongkan untuk simpan di HP"
+                    android:inputType="textUri" />
+
+                <TextView style="@style/Label" android:text="DISCORD PUBLIC KEY (OPSIONAL)" />
+                <EditText
+                    android:id="@+id/et_public_key"
+                    style="@style/Input"
+                    android:hint="untuk verifikasi interaction"
+                    android:inputType="text" />
+
+                <Button
+                    android:id="@+id/btn_open_discord_dev"
+                    style="@style/GhostButton"
+                    android:text="BUKA DISCORD DEVELOPER PORTAL" />
+
+                <Button
+                    android:id="@+id/btn_battery"
+                    style="@style/GhostButton"
+                    android:text="IZINKAN JALAN DI BACKGROUND" />
+
+            </LinearLayout>
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btn_start"
+                style="@style/PrimaryButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="START BOT" />
+
+            <Button
+                android:id="@+id/btn_stop"
+                style="@style/GhostButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:enabled="false"
+                android:text="STOP" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_open_panel"
+            style="@style/PrimaryButton"
+            android:layout_marginTop="8dp"
+            android:enabled="false"
+            android:text="BUKA ADMIN PANEL ▸" />
+
+    </LinearLayout>
+
+    <!-- ================= LAYAR PANEL ================= -->
+    <LinearLayout
+        android:id="@+id/panel_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:background="#11161C"
+            android:padding="8dp"
+            android:gravity="center_vertical">
+
+            <Button
+                android:id="@+id/btn_back_to_setup"
+                style="@style/GhostButton"
+                android:layout_width="wrap_content"
+                android:text="‹ SETUP" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="ADMIN PANEL"
+                android:gravity="center"
+                android:textColor="#FFB84C"
+                android:textSize="12sp"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.1" />
+        </LinearLayout>
+
+        <WebView
+            android:id="@+id/webview"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+    </LinearLayout>
+
+</FrameLayout>

@@ -58,6 +58,18 @@ const sep = () =>
         .setDivider(true)
         .setSpacing(SeparatorSpacingSize.Small);
 
+/**
+ * Warning "bayaran": muncul di panel (entry & pribadi) bila paymentEnabled
+ * menyala, supaya user public tahu pemakaiannya membayar dengan mengirim
+ * pesan sponsor/iklan ke channel yang diatur admin.
+ * @returns {string|null}
+ */
+function paymentWarningLine() {
+    const { paymentEnabled, paymentMessage, paymentChannelId } = store.getSettings();
+    if (!paymentEnabled || !paymentMessage || !paymentChannelId) return null;
+    return "⚠️ **AutoPost is FREE** — as payment, you will promote this server.";
+}
+
 // ─── Entry Container (panel publik, 1 untuk semua) ──────────────────────────
 
 /**
@@ -75,7 +87,7 @@ function buildEntryContainer(client) {
         .addTextDisplayComponents(
             new TextDisplayBuilder().setContent("⚡ **AutoPost Panel**"),
             new TextDisplayBuilder().setContent(
-                "> Klik tombol di bawah untuk membuka panel AutoPost pribadimu.\n> Konfigurasi tiap orang terpisah — hanya kamu yang bisa melihat panelmu sendiri.",
+                "> Klik tombol di bawah untuk membuka panel AutoPost pribadimu.\n> Konfigurasi tiap orang terpisah — hanya kamu yang bisa melihat panelmu sendiri.\n\n> ⚠️ **AutoPost is FREE** — as payment, you will promote this server.",
             ),
         )
         .setThumbnailAccessory(thumbnail);
@@ -101,6 +113,38 @@ function buildEntryContainer(client) {
         );
 
     return { container };
+}
+
+// ─── Deteksi panel entry di channel ─────────────────────────────────────────
+
+/**
+ * Cari pesan panel entry di channel dengan menelusuri pohon komponen
+ * mencari tombol custom_id "ap_open_my_panel" — bekerja untuk panel lama
+ * yang dikirim sebelum ID-nya dicatat di store.
+ * @param {object} channel channel teks Discord
+ * @param {number} [scan=50] jumlah pesan terakhir yang diperiksa
+ * @returns {Promise<{message: object, duplicates: object[]}|null>} pesan panel TERBARU + duplikat lebih lama
+ */
+async function findEntryPanelMessage(channel, scan = 50) {
+    let recent;
+    try {
+        recent = await channel.messages.fetch({ limit: scan });
+    } catch {
+        return null;
+    }
+    const hasButton = (node) => {
+        if (!node || typeof node !== "object") return false;
+        if (node.custom_id === "ap_open_my_panel") return true;
+        if (Array.isArray(node.components) && node.components.some(hasButton)) return true;
+        return false;
+    };
+    const matches = [];
+    for (const [, msg] of recent) {
+        if (Array.isArray(msg.components) && msg.components.some(hasButton)) matches.push(msg);
+    }
+    if (matches.length === 0) return null;
+    // Collection fetch urut terbaru → terlama; matches[0] = panel terbaru.
+    return { message: matches[0], duplicates: matches.slice(1) };
 }
 
 // ─── Main AutoPost Panel ────────────────────────────────────────────────────
@@ -221,7 +265,11 @@ function buildPanel(userId, client) {
     const footerTip = new TextDisplayBuilder().setContent(
         "💡 *Panel ini hanya kamu yang bisa lihat. Konfigurasi tersimpan per-user.*",
     );
-
+    const payWarning = paymentWarningLine();
+    const warningDisplay = payWarning
+        ? new TextDisplayBuilder().setContent(payWarning)
+        : null;
+    const footerDisplays = warningDisplay ? [footerTip, warningDisplay] : [footerTip];
     // ── Assemble ──────────────────────────────────────────────────────────
     const accentColor = isRunning ? 0x57f287 : 0x5865f2;
 
@@ -240,7 +288,7 @@ function buildPanel(userId, client) {
         .addSeparatorComponents(sep())
         .addSectionComponents(setTokenSection, ...roomSections)
         .addSeparatorComponents(sep())
-        .addTextDisplayComponents(footerTip);
+        .addTextDisplayComponents(...footerDisplays);
 
     return { container };
 }
@@ -292,5 +340,6 @@ module.exports = {
     buildEditChannelSelect,
     formatInterval,
     botAvatar,
-    bannerUrl
+    bannerUrl,
+    findEntryPanelMessage
 };

@@ -1,5 +1,6 @@
 const handler = require("../Data/handlerData");
 const config = require("../Data/config");
+const guard = require("../lib/guard");
 const { card, COLORS } = require("../lib/card");
 const { emoji, setGuild } = require("../lib/emoji");
 
@@ -19,20 +20,19 @@ module.exports = {
 
             setGuild(interaction.guild);
 
-            const roleId = config.getConfig().handlerRoleId;
-
-            if (!interaction.member.roles.cache.has(roleId)) {
-                return interaction.editReply({
-                    content: "❌ Kamu belum punya role handler."
-                });
-            }
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
             const maxJob = interaction.options.getInteger("job");
             const readyJobsInput = interaction.options.getString("ready_job");
 
-            if (!maxJob || maxJob < 1 || maxJob > 2) {
+            // Batas diambil dari admin panel, bukan hardcode. Default 2.
+            const limit = config.getMaxJobLimit();
+            if (!maxJob || maxJob < 1 || maxJob > limit) {
                 return interaction.editReply({
-                    content: "❌ Max Job harus 1 atau 2."
+                    content: limit === 1
+                        ? "❌ Max Job harus 1."
+                        : `❌ Max Job harus 1 sampai ${limit}.`
                 });
             }
 
@@ -80,7 +80,7 @@ module.exports = {
                     { label: `${emoji("online")} Status`, value: `Ready (0/${maxJob})` },
                     { label: `${emoji("tools")} Ready Job`, value: jobTypes.join(" & ") }
                 ],
-                footer: "Barokah • siap menerima job",
+                footer: "AIO Helper • siap menerima job",
                 color: COLORS.success
             });
 
