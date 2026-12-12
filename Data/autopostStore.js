@@ -33,22 +33,18 @@ const dataDir = process.env.DATA_DIR && process.env.DATA_DIR.trim() !== ""
     ? process.env.DATA_DIR
     : __dirname;
 const STORE_PATH = path.join(dataDir, DATA_FILE_NAME);
-const seedPath = path.join(__dirname, DATA_FILE_NAME);
 const DEFAULT_USER = { username: "", token: "", channels: [] };
-const DEFAULT_SETTINGS = { bannerUrl: "", whitelistRoleId: "", setupRoleId: "" };
+const DEFAULT_SETTINGS = { bannerUrl: "", whitelistRoleId: "", setupRoleId: "", paymentEnabled: false, paymentMessage: "", paymentChannelId: "" };
 
-// Salin data bawaan ke volume saat pertama kali deploy (jika ada & volume kosong)
-function seedInitialData() {
+// Pastikan folder data ada (fresh deploy / volume DATA_DIR baru).
+function ensureDataDir() {
     try {
-        if (!fs.existsSync(STORE_PATH) && fs.existsSync(seedPath)) {
-            fs.copyFileSync(seedPath, STORE_PATH);
-            console.log(`📦 Data awal disalin ke volume: ${STORE_PATH}`);
-        }
+        fs.mkdirSync(dataDir, { recursive: true });
     } catch (err) {
-        console.error("SEED DATA ERROR:", err);
+        if (err.code !== "EEXIST") console.error("ENSURE DATA DIR ERROR:", err);
     }
+    return fs.existsSync(dataDir);
 }
-seedInitialData();
 
 let cache = loadStore();
 
@@ -59,16 +55,22 @@ function loadStore() {
         return {
             users: parsed.users || {},
             privateRooms: parsed.privateRooms || {},
+            entryPanels: parsed.entryPanels || {},
             settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
         };
     } catch (err) {
         // File belum ada / korup — mulai dari struktur kosong.
-        return { users: {}, privateRooms: {}, settings: { ...DEFAULT_SETTINGS } };
+        return { users: {}, privateRooms: {}, entryPanels: {}, settings: { ...DEFAULT_SETTINGS } };
     }
 }
 
 function saveStore() {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(cache, null, 2), "utf8");
+    try {
+        ensureDataDir();
+        fs.writeFileSync(STORE_PATH, JSON.stringify(cache, null, 2), "utf8");
+    } catch (err) {
+        console.error("SAVE AUTOPOST STORE ERROR:", err);
+    }
 }
 
 // ================= USER CONFIG =================
@@ -254,23 +256,74 @@ function getAllRooms() {
 
 // ================= SETTINGS (banner + whitelist) =================
 
-/** @returns {{bannerUrl: string, whitelistRoleId: string, setupRoleId: string}} */
+/** @returns {{bannerUrl: string, whitelistRoleId: string, setupRoleId: string, paymentEnabled: boolean, paymentMessage: string, paymentChannelId: string}} */
 function getSettings() {
     return { ...DEFAULT_SETTINGS, ...cache.settings };
 }
 
 /**
  * Simpan settings global AutoPost.
- * @param {{bannerUrl?: string, whitelistRoleId?: string, setupRoleId?: string}} partial
+ * @param {{bannerUrl?: string, whitelistRoleId?: string, setupRoleId?: string, paymentEnabled?: boolean, paymentMessage?: string, paymentChannelId?: string}} partial
  */
 function setSettings(partial = {}) {
-    cache.settings = {
-        bannerUrl: typeof partial.bannerUrl === "string" ? partial.bannerUrl.trim().slice(0, 500) : cache.settings.bannerUrl,
-        whitelistRoleId: typeof partial.whitelistRoleId === "string" ? partial.whitelistRoleId.trim().slice(0, 25) : cache.settings.whitelistRoleId,
-        setupRoleId: typeof partial.setupRoleId === "string" ? partial.setupRoleId.trim().slice(0, 25) : cache.settings.setupRoleId
-    };
+    const next = { ...cache.settings };
+
+    if (partial.bannerUrl !== undefined) {
+        next.bannerUrl = typeof partial.bannerUrl === "string" ? partial.bannerUrl.trim().slice(0, 500) : "";
+    }
+    if (partial.whitelistRoleId !== undefined) {
+        next.whitelistRoleId = typeof partial.whitelistRoleId === "string" ? partial.whitelistRoleId.trim().slice(0, 25) : "";
+    }
+    if (partial.setupRoleId !== undefined) {
+        next.setupRoleId = typeof partial.setupRoleId === "string" ? partial.setupRoleId.trim().slice(0, 25) : "";
+    }
+    if (partial.paymentEnabled !== undefined) {
+        next.paymentEnabled = Boolean(partial.paymentEnabled);
+    }
+    if (partial.paymentMessage !== undefined) {
+        next.paymentMessage = typeof partial.paymentMessage === "string" ? partial.paymentMessage.slice(0, 2000) : "";
+    }
+    if (partial.paymentChannelId !== undefined) {
+        next.paymentChannelId = typeof partial.paymentChannelId === "string" ? partial.paymentChannelId.trim().slice(0, 25) : "";
+    }
+
+    cache.settings = next;
     saveStore();
     return getSettings();
+}
+
+// ================= ENTRY PANELS (pesan panel publik per channel) =================
+
+/**
+ * Ambil ID pesan panel entry yang terpasang di sebuah channel.
+ * @param {string} channelId
+ * @returns {string|null}
+ */
+function getEntryPanel(channelId) {
+    return cache.entryPanels[channelId] || null;
+}
+
+/**
+ * Catat ID pesan panel entry per channel (dipakai untuk edit in-place).
+ * @param {string} channelId
+ * @param {string} messageId
+ */
+function setEntryPanel(channelId, messageId) {
+    cache.entryPanels[channelId] = String(messageId);
+    saveStore();
+}
+
+/** Hapus catatan panel entry (pesan dihapus / channel beda). */
+function removeEntryPanel(channelId) {
+    if (!cache.entryPanels[channelId]) return false;
+    delete cache.entryPanels[channelId];
+    saveStore();
+    return true;
+}
+
+/** Daftar semua channel yang punya panel entry terpasang. */
+function getAllEntryPanels() {
+    return { ...cache.entryPanels };
 }
 
 module.exports = {
@@ -290,5 +343,9 @@ module.exports = {
     getUserRoom,
     getAllRooms,
     getSettings,
-    setSettings
+    setSettings,
+    getEntryPanel,
+    setEntryPanel,
+    removeEntryPanel,
+    getAllEntryPanels
 };

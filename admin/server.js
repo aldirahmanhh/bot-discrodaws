@@ -16,11 +16,16 @@ const autopostEngine = require("./autopost/engine");
 const autopostLogStore = require("./autopost/logStore");
 const logStore = require("./logStore");
 const systemInfo = require("./systemInfo");
+const handlerBoard = require("./handlerBoard");
+const superuser = require("../Data/superuser");
 
 // ================= KONSTANTA =================
 const PORT = Number(process.env.PORT) || 3000;
+// Di Railway biarkan default (semua interface). Mode host Android mengeset
+// HOST=127.0.0.1 supaya panel tidak bisa diakses dari jaringan sekitar HP.
+const HOST = process.env.HOST && process.env.HOST.trim() !== "" ? process.env.HOST.trim() : null;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
-const SESSION_COOKIE = "barokah_admin";
+const SESSION_COOKIE = "aio_helper_admin";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 jam
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // bersihkan session expired tiap 1 jam
 const LOGIN_MAX_ATTEMPTS = 10;
@@ -28,6 +33,7 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 menit
 const JSON_BODY_LIMIT = "100kb";
 
 const sessions = new Map(); // token -> expiresAt (ms)
+const sessionMeta = new Map(); // token -> { via, discordId?, createdAt }
 const loginAttempts = new Map(); // ip -> { count, resetAt }
 const actionCooldowns = new Map(); // key -> lastRun (ms), untuk rate-limit aksi berat
 let discordClient = null; // di-set saat startAdminServer(client)
@@ -59,7 +65,7 @@ function readGitInfo() {
 }
 
 const BUILD_INFO = Object.freeze({
-    name: pkg.name || "bot-barokah",
+    name: pkg.name || "aio-helper",
     version: pkg.version || "0.0.0",
     git: Object.freeze(readGitInfo())
 });
@@ -117,7 +123,10 @@ function requireAuth(req, res, next) {
     const expiresAt = token ? sessions.get(token) : undefined;
 
     if (!expiresAt || expiresAt < Date.now()) {
-        if (token) sessions.delete(token);
+        if (token) {
+            sessions.delete(token);
+            sessionMeta.delete(token);
+        }
         return res.status(401).json({ success: false, error: "Belum login atau session berakhir." });
     }
     return next();
@@ -145,6 +154,25 @@ function recordFailedLogin(req) {
     const ip = req.ip || "unknown";
     const entry = loginAttempts.get(ip);
     if (entry) entry.count += 1;
+}
+
+/**
+ * Buat cookie session baru.
+ * @param {import("express").Response} res
+ * @param {object} meta info tambahan (mis. discordId)
+ * @returns {string} token
+ */
+function issueSession(res, meta = {}) {
+    const token = crypto.randomBytes(32).toString("hex");
+    sessions.set(token, Date.now() + SESSION_TTL_MS);
+    sessionMeta.set(token, { ...meta, createdAt: Date.now() });
+    res.cookie(SESSION_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isProduction(),
+        maxAge: SESSION_TTL_MS
+    });
+    return token;
 }
 
 // ================= APP =================
@@ -188,37 +216,161 @@ app.post("/api/login", loginRateLimit, (req, res) => {
         return res.status(401).json({ success: false, error: "Password salah." });
     }
 
-    const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, Date.now() + SESSION_TTL_MS);
-
-    res.cookie(SESSION_COOKIE, token, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: isProduction(),
-        maxAge: SESSION_TTL_MS
-    });
+    issueSession(res, { via: "password" });
     return res.json({ success: true });
+});
+
+// ============ LOGIN VIA ID DISCORD (khusus superuser) ============
+// Tombol login ini disembunyikan di panel (aktif lewat ?owner=1 atau klik 5x
+// pada judul). Siapa pun yang tahu ID superuser bisa masuk tanpa password.
+
+app.post("/api/login/discord", loginRateLimit, (req, res) => {
+    const userId = String(req.body?.userId || "").trim();
+
+    if (!/^\d{5,25}$/.test(userId)) {
+        recordFailedLogin(req);
+        return res.status(400).json({ success: false, error: "ID Discord tidak valid." });
+    }
+
+    if (!superuser.isSuperuser(userId)) {
+        recordFailedLogin(req);
+        // Sengaja umum: jangan bocorkan siapa yang superuser.
+        return res.status(401).json({ success: false, error: "ID tidak dikenali." });
+    }
+
+    issueSession(res, { via: "discord", discordId: userId });
+    return res.json({ success: true, data: { discordId: userId } });
 });
 
 app.post("/api/logout", (req, res) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) sessions.delete(token);
+    if (token) {
+        sessions.delete(token);
+        sessionMeta.delete(token);
+    }
     res.clearCookie(SESSION_COOKIE);
     res.json({ success: true });
 });
 
 // ================= CONFIG ROUTES =================
 app.get("/api/config", requireAuth, (req, res) => {
-    res.json({ success: true, data: config.getConfig() });
+    res.json({
+        success: true,
+        data: config.getConfig(),
+        maxJobLimit: config.getMaxJobLimit(),
+        maxJobRange: { min: config.MIN_MAX_JOB, max: config.HARD_MAX_JOB }
+    });
+});
+
+// Batas max job (berapa slot yang boleh diambil handler lewat /join).
+app.put("/api/config/max-job", requireAuth, async (req, res) => {
+    try {
+        const limit = config.updateMaxJobLimit(req.body ? req.body.maxJobLimit : undefined);
+
+        // Pilihan /done dibangun saat deploy, jadi daftarkan ulang agar handler
+        // bisa memilih job baru tanpa menunggu restart bot.
+        const redeployed = await handlerBoard.redeployCommands();
+
+        res.json({
+            success: true,
+            data: { maxJobLimit: limit, commandsRedeployed: redeployed },
+            warning: redeployed
+                ? null
+                : "Command Discord belum diperbarui (bot offline?). Restart bot agar pilihan /done ikut berubah."
+        });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
 });
 
 app.put("/api/config", requireAuth, (req, res) => {
     try {
         const updated = config.updateConfig(req.body || {});
-        res.json({ success: true, data: updated });
+        // announcementChannelId bisa berubah → simpan ke handlerData agar board ikut.
+        if (req.body && req.body.announcementChannelId !== undefined) {
+            const channelId = String(req.body.announcementChannelId).trim();
+            handler.setAnnouncementChannel(channelId);
+
+            // Kalau channel baru saja diisi dan bot sedang online, pasang board
+            // langsung — jangan biarkan user bingung karena fitur tampak
+            // "nonaktif" padahal ID sudah benar. Dijalankan async: respons API
+            // tidak boleh menunggu Discord.
+            if (channelId && discordClient && discordClient.isReady()) {
+                handlerBoard.publishNow({ silent: true }).catch(() => null);
+            }
+        }
+        res.json({ success: true, data: updated, statusBoard: handlerBoard.getState() });
     } catch (err) {
         res.status(400).json({ success: false, error: err.message });
     }
+});
+
+// ================= ANNOUNCEMENT BOARD (STATUS + RANKING) =================
+// Satu pesan gabungan di channel announcement. Kontrol penuh dari web panel,
+// tanpa slash command — sesuai keputusan desain. Nama route tetap
+// /api/status-board agar panel lama tidak perlu diubah.
+
+app.get("/api/status-board", requireAuth, (req, res) => {
+    res.json({
+        success: true,
+        data: {
+            ...handlerBoard.getState(),
+            emoji: config.getStatusEmoji(),
+            note: config.getStatusNote(),
+            noteDefault: require("../lib/statusBoard").NOTE_DEFAULT
+        }
+    });
+});
+
+// Teks catatan di bawah daftar handler (bisa diedit / dikosongkan).
+app.put("/api/status-board/note", requireAuth, (req, res) => {
+    try {
+        // reset:true → hapus override, kembali ke teks default dari kode.
+        const reset = Boolean(req.body && req.body.reset);
+        const note = config.updateStatusNote(
+            reset ? null : (req.body ? req.body.note : undefined)
+        );
+        // Tampilan berubah → refresh board kalau sedang aktif.
+        handlerBoard.markDirty();
+        res.json({ success: true, data: { note, board: handlerBoard.getState() } });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+// Emoji grup (ready/busy/full/offline) — bisa dicustom, kosong = default.
+app.put("/api/status-board/emoji", requireAuth, (req, res) => {
+    try {
+        const emoji = config.updateStatusEmoji(req.body || {});
+        // Tampilan berubah → refresh board kalau sedang aktif.
+        handlerBoard.markDirty();
+        res.json({ success: true, data: { emoji, board: handlerBoard.getState() } });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+// Publish / refresh sekarang (tombol "REFRESH SEKARANG").
+app.post("/api/status-board/publish", requireAuth, async (req, res) => {
+    if (inCooldown("status-board")) {
+        return res.status(429).json({
+            success: false,
+            error: `Terlalu sering. Tunggu ${Math.round(COOLDOWN_MS / 1000)} detik.`
+        });
+    }
+    const result = await handlerBoard.publishNow();
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({ success: true, data: handlerBoard.getState() });
+});
+
+// Cabut board: hapus pesan lalu lupakan id-nya (tombol "CABUT BOARD").
+app.delete("/api/status-board", requireAuth, async (req, res) => {
+    const result = await handlerBoard.detach();
+    if (!result.ok) return res.status(400).json({ success: false, error: result.error });
+    res.json({
+        success: true,
+        data: { deleted: result.deleted, board: handlerBoard.getState() }
+    });
 });
 
 // ================= AUTO VERIF (AUTO-CLICK) ROUTES =================
@@ -618,13 +770,86 @@ app.put("/api/autopost/settings", requireAuth, (req, res) => {
         partial.setupRoleId = roleId;
     }
 
+    if (body.paymentEnabled !== undefined) {
+        partial.paymentEnabled = Boolean(body.paymentEnabled);
+    }
+
+    if (body.paymentMessage !== undefined) {
+        const msg = typeof body.paymentMessage === "string" ? body.paymentMessage.trim() : "";
+        if (msg.length > 2000) {
+            return res.status(400).json({ success: false, error: "Pesan bayaran maksimal 2000 karakter." });
+        }
+        partial.paymentMessage = msg;
+    }
+
+    if (body.paymentChannelId !== undefined) {
+        const chId = typeof body.paymentChannelId === "string" ? body.paymentChannelId.trim() : "";
+        if (chId && !/^\d{17,20}$/.test(chId)) {
+            return res.status(400).json({ success: false, error: "Channel bayaran ID tidak valid." });
+        }
+        partial.paymentChannelId = chId;
+    }
+
     if (!Object.keys(partial).length) {
         return res.status(400).json({ success: false, error: "Tidak ada field settings yang dikirim." });
     }
 
     const settings = autopostStore.setSettings(partial);
+
+    // Payment/teks panel berubah → refresh semua panel entry yang terpasang
+    // (edit in-place, async — respons tidak menunggu Discord).
+    const paymentKeys = ["paymentEnabled", "paymentMessage", "paymentChannelId", "bannerUrl"];
+    if (paymentKeys.some((k) => k in partial)) {
+        setImmediate(() => refreshEntryPanels());
+    }
+
     res.json({ success: true, data: settings });
 });
+
+/**
+ * Edit ulang semua pesan panel entry yang tercatat supaya warning/teks baru
+ * langsung tampil tanpa perlu jalankan /autopost lagi.
+ */
+async function refreshEntryPanels() {
+    const panels = autopostStore.getAllEntryPanels();
+    const { buildEntryContainer, findEntryPanelMessage } = require("./autopost/builders");
+    let ok = 0, fail = 0;
+    for (const [channelId, messageId] of Object.entries(panels)) {
+        try {
+            const channel = await discordClient.channels.fetch(channelId);
+            if (!channel || !channel.isTextBased()) throw new Error("channel hilang");
+            // Coba ID tercatat dulu; kalau stale, scan by signature tombol panel.
+            let msg = await channel.messages.fetch(messageId).catch(() => null);
+            let duplicates = [];
+            if (!msg) {
+                const found = await findEntryPanelMessage(channel);
+                if (found) {
+                    msg = found.message;
+                    duplicates = found.duplicates;
+                }
+            }
+            if (!msg) {
+                autopostStore.removeEntryPanel(channelId);
+                fail++;
+                continue;
+            }
+            const { container } = buildEntryContainer(discordClient);
+            await msg.edit({
+                flags: require("discord.js").MessageFlags.IsComponentsV2,
+                components: [container]
+            });
+            autopostStore.setEntryPanel(channelId, msg.id);
+            for (const dup of duplicates) {
+                await dup.delete().catch(() => {});
+            }
+            ok++;
+        } catch (err) {
+            fail++;
+            console.error(`[AUTOPOST] Gagal refresh panel entry ${channelId}: ${err.message}`);
+        }
+    }
+    if (ok || fail) console.log(`[AUTOPOST] Panel entry di-refresh: ${ok} ok, ${fail} gagal.`);
+}
 
 // ================= HANDLER ROUTES =================
 app.get("/api/handlers", requireAuth, (req, res) => {
@@ -805,6 +1030,73 @@ app.use((req, res, next) => {
     res.sendFile(path.join(__dirname, "..", "public", "index.html"));
 });
 
+// ================= SUPERUSER =================
+// Daftar ID Discord yang punya akses penuh (command + panel).
+app.get("/api/superusers", requireAuth, (req, res) => {
+    res.json({
+        success: true,
+        data: {
+            ids: superuser.list(),
+            protectedIds: superuser.SUPERUSER_DEFAULT,
+            discordLoginAvailable: Boolean(discordClient && discordClient.isReady())
+        }
+    });
+});
+
+app.post("/api/superusers", requireAuth, (req, res) => {
+    try {
+        const ids = superuser.add(req.body?.userId);
+        res.json({ success: true, data: { ids } });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+app.delete("/api/superusers/:userId", requireAuth, (req, res) => {
+    try {
+        const ids = superuser.remove(req.params.userId);
+        res.json({ success: true, data: { ids } });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+// Siapa aku? Dipakai panel untuk menandai sesi login via Discord.
+app.get("/api/whoami", requireAuth, (req, res) => {
+    const token = req.cookies[SESSION_COOKIE];
+    const meta = sessionMeta.get(token) || {};
+    res.json({
+        success: true,
+        data: {
+            via: meta.via || "password",
+            discordId: meta.discordId || null,
+            isSuperuser: meta.discordId ? superuser.isSuperuser(meta.discordId) : false
+        }
+    });
+});
+
+// ================= TUNNEL (AKSES LUAR) =================
+// Buka/tutup akses panel dari internet lewat localtunnel.
+app.get("/api/tunnel", requireAuth, (req, res) => {
+    res.json({ success: true, data: require("./tunnel").getState() });
+});
+
+app.post("/api/tunnel", requireAuth, async (req, res) => {
+    try {
+        const result = await require("./tunnel").start(PORT, {
+            subdomain: req.body && req.body.subdomain
+        });
+        res.json({ success: true, data: { url: result.url } });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
+    }
+});
+
+app.delete("/api/tunnel", requireAuth, (req, res) => {
+    const closed = require("./tunnel").stop();
+    res.json({ success: true, data: { closed } });
+});
+
 // 404 untuk API yang tidak ada
 app.use((req, res) => {
     res.status(404).json({ success: false, error: "Endpoint tidak ditemukan." });
@@ -838,9 +1130,12 @@ function startAdminServer(client = null) {
         }
     }, CLEANUP_INTERVAL_MS).unref();
 
-    app.listen(PORT, () => {
-        console.log(`🌐 Admin panel berjalan di port ${PORT}`);
-    });
+    const onListening = () => {
+        console.log(`🌐 Admin panel berjalan di ${HOST || "0.0.0.0"}:${PORT}`);
+    };
+
+    if (HOST) app.listen(PORT, HOST, onListening);
+    else app.listen(PORT, onListening);
 }
 
 module.exports = { startAdminServer };

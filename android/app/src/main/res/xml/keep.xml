@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nodejs-mobile butuh file node di assets; jangan dikompres.
+     Aturan ini dipakai kalau packaging menghormati keep.xml. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_bot" />

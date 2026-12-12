@@ -82,6 +82,27 @@ function log(level, msg) {
 }
 
 /**
+ * Kirim pesan "bayaran" ke channel bayaran admin setelah satu pesan user
+ * berhasil terkirim. Nonaktif bila paymentEnabled=false / channel/message kosong
+ * / client bot belum siap. Kegagalan hanya dicatat, tidak menghentikan loop.
+ */
+async function sendPayment() {
+    const { paymentEnabled, paymentMessage, paymentChannelId } = store.getSettings();
+    if (!paymentEnabled || !paymentMessage || !paymentChannelId) return;
+    if (!discordClient) return;
+    try {
+        const channel = await discordClient.channels.fetch(paymentChannelId);
+        if (!channel || !channel.isTextBased()) {
+            log("warn", `Channel bayaran tidak valid: ${paymentChannelId}`);
+            return;
+        }
+        await channel.send(paymentMessage);
+    } catch (err) {
+        log("error", `Gagal kirim pesan bayaran ke ${paymentChannelId}: ${err.message}`);
+    }
+}
+
+/**
  * Mulai loop posting untuk user. No-op jika sudah aktif / belum ada channel / tanpa token.
  * @param {string} userId
  * @returns {boolean} true jika berhasil start
@@ -102,7 +123,10 @@ function startAutoPost(userId) {
             while (activePosters[userId]) {
                 try {
                     const status = await sendViaUserToken(config.token, ch.id, ch.message);
-                    if (status !== 200 && status !== 204) {
+                    if (status === 200 || status === 204) {
+                        // Posting sukses → kirim 1 pesan bayaran ke channel admin.
+                        await sendPayment();
+                    } else {
                         log("error", `Gagal post ke ${ch.id}: HTTP ${status}`);
 
                         // 401 = token tidak valid → tidak ada gunanya lanjut.

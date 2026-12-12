@@ -7,20 +7,29 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/style.css?v=1.2.0">
+    <link rel="stylesheet" href="/style.css?v=1.5.0">
 </head>
 <body>
     <!-- ================= LOGIN ================= -->
     <div id="login-view" class="login-wrap hidden">
         <div class="login-frame">
             <div class="login-tag">SYSTEM ACCESS // RESTRICTED</div>
-            <h1 class="login-title">OPS<em>CONSOLE</em></h1>
+            <h1 class="login-title" id="login-title">OPS<em>CONSOLE</em></h1>
             <p class="login-sub">HANDLER MANAGEMENT SYSTEM</p>
             <form id="login-form" class="login-form">
                 <label for="password">ACCESS KEY</label>
                 <input type="password" id="password" placeholder="••••••••••••" autocomplete="current-password" required>
                 <button type="submit" id="login-btn" class="btn btn-primary btn-block">AUTHENTICATE ▸</button>
                 <p id="login-error" class="error-msg"></p>
+            </form>
+
+            <!-- Login via ID Discord. Tersembunyi: muncul kalau buka ?owner=1
+                 atau klik 5x judul. Hanya ID superuser yang diterima server. -->
+            <form id="owner-login-form" class="login-form secret-login hidden">
+                <label for="owner-id">DISCORD ID</label>
+                <input type="text" id="owner-id" inputmode="numeric" placeholder="17-20 digit" autocomplete="off">
+                <button type="submit" class="btn btn-primary btn-block">OWNER ACCESS ▸</button>
+                <p id="owner-login-error" class="error-msg"></p>
             </form>
         </div>
     </div>
@@ -69,19 +78,14 @@
                             <small>Role yang boleh memakai /join, /take, /done</small>
                         </div>
                         <div class="field">
-                            <label for="takeLogChannelId">TAKE LOG CHANNEL</label>
-                            <input type="text" id="takeLogChannelId" inputmode="numeric" placeholder="contoh: 1472619243005546701">
-                            <small>Channel tempat log /take dikirim</small>
+                            <label for="logChannelId">LOG CHANNEL</label>
+                            <input type="text" id="logChannelId" inputmode="numeric" placeholder="contoh: 1472619243005546701">
+                            <small>Channel tempat log /take &amp; /done dikirim (satu channel)</small>
                         </div>
                         <div class="field">
-                            <label for="doneLogChannelId">DONE LOG CHANNEL</label>
-                            <input type="text" id="doneLogChannelId" inputmode="numeric" placeholder="contoh: 1472619337893282033">
-                            <small>Channel tempat log /done dikirim</small>
-                        </div>
-                        <div class="field">
-                            <label for="rankingChannelId">RANKING CHANNEL</label>
-                            <input type="text" id="rankingChannelId" inputmode="numeric" placeholder="contoh: 1472669808964276274">
-                            <small>Channel leaderboard (default untuk /ranking)</small>
+                            <label for="reviewChannelId">REVIEW CHANNEL</label>
+                            <input type="text" id="reviewChannelId" inputmode="numeric" placeholder="kosong = otomatis cari/buat #review">
+                            <small>Channel hasil /review buyer. Kosong = bot cari channel bernama "review" atau membuatnya otomatis</small>
                         </div>
                         <div class="form-actions">
                             <button type="submit" class="btn btn-primary">SIMPAN KONFIGURASI</button>
@@ -89,6 +93,112 @@
                         </div>
                     </form>
                     <p id="settings-status" class="status-msg"></p>
+                </div>
+
+                <div class="panel-block">
+                    <h3 class="panel-block-title">BATAS MAX JOB HANDLER</h3>
+                    <p class="panel-hint">
+                        Berapa job yang boleh dipegang satu handler. Dipakai oleh
+                        <code>/join</code> sebagai nilai maksimal, dan admin panel
+                        menolak set slot handler di atas angka ini.
+                    </p>
+                    <form id="max-job-form" class="settings-form">
+                        <div class="field">
+                            <label for="maxJobLimit">MAX JOB MAKSIMAL</label>
+                            <input type="number" id="maxJobLimit" min="1" max="10" step="1"
+                                   inputmode="numeric" placeholder="2" required>
+                            <small>1–10. Default <strong>2</strong>. Contoh: isi 3 kalau handler boleh pegang 3 job sekaligus.</small>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">SIMPAN BATAS</button>
+                        </div>
+                    </form>
+                    <p id="max-job-status" class="status-msg"></p>
+                </div>
+
+                <!-- ===== ANNOUNCEMENT STATUS HANDLER ===== -->
+                <div class="panel" id="status-board-panel">
+                    <header class="panel-head">
+                        <div class="panel-kicker">SEC.01b // ANNOUNCEMENT BOARD</div>
+                        <h2>Announcement Board (Status &amp; LeaderBoard)</h2>
+                        <p class="panel-desc">
+                            Satu pesan gabungan (status handler + leaderboard) yang menempel
+                            di channel announcement dan otomatis diperbarui setiap data handler
+                            berubah (join / take / done / leave). Kosongkan Channel ID untuk
+                            mematikan fitur ini.
+                        </p>
+                    </header>
+
+                    <form id="status-channel-form">
+                        <div class="field">
+                            <label for="announcementChannelId">ANNOUNCEMENT CHANNEL ID</label>
+                            <input type="text" id="announcementChannelId" inputmode="numeric" placeholder="contoh: 1472669808964276274">
+                            <small>Channel tempat board announcement gabungan (status + ranking) dipasang. Kosong = nonaktif.</small>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">SIMPAN CHANNEL</button>
+                            <button type="button" id="status-channel-reload" class="btn btn-ghost">↻ MUAT ULANG</button>
+                        </div>
+                    </form>
+                    <p id="status-channel-status" class="status-msg"></p>
+
+                    <div class="board-state" id="status-board-state">
+                        <span class="badge" id="status-board-badge">MEMUAT…</span>
+                        <span class="board-meta" id="status-board-meta"></span>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="button" id="status-board-publish" class="btn btn-primary">REFRESH SEKARANG</button>
+                        <button type="button" id="status-board-detach" class="btn btn-ghost">CABUT BOARD</button>
+                    </div>
+
+                    <p class="panel-desc emoji-desc">
+                        Emoji tiap grup bisa dicustom — isi emoji unicode biasa
+                        (mis. 🟢) atau emoji custom server (mis. &lt;:nama:id&gt;).
+                        Kosongkan untuk kembali ke default.
+                    </p>
+                    <form id="status-emoji-form" class="emoji-grid">
+                        <div class="field">
+                            <label for="emoji-ready">🟢 READY</label>
+                            <input type="text" id="emoji-ready" maxlength="100" placeholder="🟢">
+                        </div>
+                        <div class="field">
+                            <label for="emoji-busy">🟡 SIBUK</label>
+                            <input type="text" id="emoji-busy" maxlength="100" placeholder="🟡">
+                        </div>
+                        <div class="field">
+                            <label for="emoji-full">🔴 FULL JOB</label>
+                            <input type="text" id="emoji-full" maxlength="100" placeholder="🔴">
+                        </div>
+                        <div class="field">
+                            <label for="emoji-offline">❌ OFFLINE</label>
+                            <input type="text" id="emoji-offline" maxlength="100" placeholder="❌">
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">SIMPAN EMOJI</button>
+                            <button type="button" id="status-emoji-reset" class="btn btn-ghost">RESET DEFAULT</button>
+                        </div>
+                    </form>
+                    <p id="status-emoji-status" class="status-msg"></p>
+
+                    <p class="panel-desc emoji-desc">
+                        Catatan di bawah daftar handler pada board gabungan. Mendukung
+                        markdown Discord (**tebal**, *miring*, baris baru). Kosongkan
+                        isinya lalu simpan untuk menyembunyikan blok catatan.
+                    </p>
+                    <form id="status-note-form">
+                        <div class="field">
+                            <label for="status-note">CATATAN BOARD</label>
+                            <textarea id="status-note" rows="6" maxlength="1500"
+                                placeholder="Teks penjelasan di bawah daftar handler…"></textarea>
+                            <small><span id="status-note-count">0</span> / 1500 karakter</small>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">SIMPAN CATATAN</button>
+                            <button type="button" id="status-note-reset" class="btn btn-ghost">KEMBALIKAN DEFAULT</button>
+                        </div>
+                    </form>
+                    <p id="status-note-status" class="status-msg"></p>
                 </div>
             </section>
 
@@ -129,7 +239,60 @@
                 <div class="panel">
                     <header class="panel-head row">
                         <div>
-                            <div class="panel-kicker">SEC.04 // HOST STATUS</div>
+                            <div class="panel-kicker">SEC.04 // AKSES LUAR</div>
+                            <h2>Tunnel Panel</h2>
+                            <p class="panel-desc">
+                                Buka panel dari internet. Saat bot online, link ini otomatis
+                                dikirim lewat DM ke ID superuser.
+                            </p>
+                        </div>
+                        <span id="tunnel-badge" class="badge">BELUM AKTIF</span>
+                    </header>
+                    <div class="tunnel-row">
+                        <code id="tunnel-url" class="tunnel-url">—</code>
+                        <button type="button" id="tunnel-copy" class="btn btn-ghost">SALIN</button>
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" id="tunnel-start" class="btn btn-primary">BUKA TUNNEL</button>
+                        <button type="button" id="tunnel-stop" class="btn btn-ghost">TUTUP TUNNEL</button>
+                    </div>
+                    <p id="tunnel-status" class="status-msg"></p>
+                    <p class="panel-hint">
+                        Siapa pun yang punya link ini bisa membuka halaman login panel.
+                        Masih perlu password atau ID superuser untuk masuk.
+                    </p>
+                </div>
+
+                <div class="panel">
+                    <header class="panel-head row">
+                        <div>
+                            <div class="panel-kicker">SEC.05 // SUPERUSER</div>
+                            <h2>Akses Penuh</h2>
+                            <p class="panel-desc">
+                                ID Discord di bawah punya akses seluruh: lolos semua cek role di
+                                command, dan bisa login panel lewat ID tanpa password.
+                            </p>
+                        </div>
+                    </header>
+                    <form id="superuser-form" class="settings-form">
+                        <div class="field">
+                            <label for="superuser-id">TAMBAH ID DISCORD</label>
+                            <input type="text" id="superuser-id" inputmode="numeric"
+                                   placeholder="contoh: 717214260479918252" autocomplete="off">
+                            <small>Hanya angka. ID pemilik bot selalu aktif dan tidak bisa dihapus.</small>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">TAMBAH</button>
+                        </div>
+                    </form>
+                    <ul id="superuser-list" class="superuser-list"></ul>
+                    <p id="superuser-status" class="status-msg"></p>
+                </div>
+
+                <div class="panel">
+                    <header class="panel-head row">
+                        <div>
+                            <div class="panel-kicker">SEC.05 // HOST STATUS</div>
                             <h2>Status Server</h2>
                             <p class="panel-desc">Kondisi mesin tempat bot di-host. Di-refresh otomatis tiap 5 detik saat tab ini aktif.</p>
                         </div>
@@ -272,7 +435,7 @@
                         </div>
                         <div class="field">
                             <label for="ac-activity_name">TEKS ACTIVITY / WATERMARK (opsional)</label>
-                            <input type="text" id="ac-activity_name" maxlength="128" placeholder="contoh: Auto Verif Barokah" autocomplete="off">
+                            <input type="text" id="ac-activity_name" maxlength="128" placeholder="contoh: Auto Verif AIO Helper" autocomplete="off">
                             <small>Teks status akun ("Playing/Watching ...") saat login. Kosongkan jika tidak ingin menampilkan activity.</small>
                         </div>
                         <div class="field field-check">
@@ -442,6 +605,23 @@
                             <input type="text" id="ap-setup-role" placeholder="contoh: 1234567890123456789" inputmode="numeric" autocomplete="off">
                             <small>Role yang boleh menjalankan setup /autopost (owner selalu bisa). Role ini juga otomatis bisa memakai panel. Kosongkan agar hanya owner yang bisa setup.</small>
                         </div>
+                        <div class="field">
+                            <label for="ap-payment-enabled" class="inline-check">
+                                <input type="checkbox" id="ap-payment-enabled">
+                                AKTIFKAN BAYARAN (PESAN SPONSOR)
+                            </label>
+                            <small>Jika aktif, tiap pesan user berhasil terkirim otomatis mengirim 1 pesan sponsor ke channel bayaran di bawah. Warning muncul di panel Discord biar user tahu.</small>
+                        </div>
+                        <div class="field">
+                            <label for="ap-payment-channel">CHANNEL BAYARAN ID (TEMPAT PESAN SPONSOR TERKIRIM)</label>
+                            <input type="text" id="ap-payment-channel" placeholder="contoh: 1234567890123456789" inputmode="numeric" autocomplete="off">
+                            <small>Channel tempat pesan sponsor dikirim sebagai bayaran pemakaian AutoPost.</small>
+                        </div>
+                        <div class="field">
+                            <label for="ap-payment-message">PESAN SPONSOR (BAYARAN)</label>
+                            <textarea id="ap-payment-message" rows="3" maxlength="2000" placeholder="⚠️ Coba AIO Helper sekarang! Bot handler job modern." autocomplete="off"></textarea>
+                            <small>Isi pesan yang dikirim ke channel bayaran tiap kali user berhasil post. Kosongkan = nonaktif.</small>
+                        </div>
                         <div class="form-actions">
                             <button type="submit" class="btn btn-primary">SIMPAN SETTINGS</button>
                             <button type="button" id="ap-settings-reload" class="btn btn-ghost">↻ RELOAD</button>
@@ -460,8 +640,9 @@
             <h3>HANDLER <span id="edit-user-id"></span></h3>
             <form id="edit-form">
                 <div class="field">
-                    <label for="edit-maxJob">MAX JOB (0–5)</label>
+                    <label for="edit-maxJob">MAX JOB (0–<span id="edit-maxJob-max">5</span>)</label>
                     <input type="number" id="edit-maxJob" min="0" max="5" step="1" required>
+                    <small>Slot job untuk handler ini. 0 = nonaktif. Batas atas mengikuti pengaturan di tab SYSTEM.</small>
                 </div>
                 <div class="field">
                     <label for="edit-totalDone">TOTAL DONE</label>
@@ -507,6 +688,6 @@
 
     <div id="toast" class="toast hidden"></div>
 
-    <script src="/app.js?v=1.2.0"></script>
+    <script src="/app.js?v=1.5.0"></script>
 </body>
 </html>

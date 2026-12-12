@@ -1,6 +1,5 @@
 const fs = require("fs");
 const path = require("path");
-const { EmbedBuilder } = require("discord.js");
 
 // ================= LOKASI DATA =================
 // Di Railway (atau hosting lain), set DATA_DIR=/data agar file JSON
@@ -10,31 +9,44 @@ const dataDir = process.env.DATA_DIR && process.env.DATA_DIR.trim() !== ""
     ? process.env.DATA_DIR
     : __dirname;
 const dataPath = path.join(dataDir, DATA_FILE_NAME);
-const seedPath = path.join(__dirname, DATA_FILE_NAME);
 
-// Salin data bawaan ke volume saat pertama kali deploy (jika ada & volume kosong)
-function seedInitialData() {
+// Pastikan folder data ada. Fresh deploy / volume baru / DATA_DIR belum dibuat
+// tidak boleh bikin writeFileSync gagal (ENOENT) — buat sendiri di sini.
+function ensureDataDir() {
     try {
-        if (!fs.existsSync(dataPath) && fs.existsSync(seedPath)) {
-            fs.copyFileSync(seedPath, dataPath);
-            console.log(`📦 Data awal disalin ke volume: ${dataPath}`);
-        }
+        fs.mkdirSync(dataDir, { recursive: true });
     } catch (err) {
-        console.error("SEED DATA ERROR:", err);
+        if (err.code !== "EEXIST") console.error("ENSURE DATA DIR ERROR:", err);
     }
+    return fs.existsSync(dataDir);
 }
 
 let handlers = new Map();
-let rankingChannelId = null;
-let rankingMessageId = null;
+let announcementChannelId = null;   // channel board announcement gabungan (status + ranking)
+let announcementMessageId = null;   // id pesan board announcement
+
+// ================= BOARD STATUS HOOK =================
+// Setiap mutasi data handler menandai board announcement perlu di-refresh.
+// require lazy untuk menghindari circular dependency (handlerBoard → handlerData).
+// Aman kalau fitur belum aktif: markDirty() langsung no-op.
+function notifyBoardChanged() {
+    try {
+        require("../admin/handlerBoard").markDirty();
+    } catch (err) {
+        // Jangan pernah gagalkan penyimpanan data hanya karena board gagal.
+        console.warn("Status board hook dilewati:", err.message);
+    }
+}
 
 // ================= LOAD DATA =================
 function loadData() {
     try {
+        if (!ensureDataDir()) return; // folder data tidak bisa dibuat → biarkan kosong
+
         if (!fs.existsSync(dataPath)) {
             fs.writeFileSync(
                 dataPath,
-                JSON.stringify({ handlers: {}, rankingChannelId: null, rankingMessageId: null }, null, 2)
+                JSON.stringify({ handlers: {}, announcementChannelId: null, announcementMessageId: null }, null, 2)
             );
         }
 
@@ -55,8 +67,14 @@ function loadData() {
             }
         }
 
-        rankingChannelId = obj.rankingChannelId || null;
-        rankingMessageId = obj.rankingMessageId || null;
+        announcementChannelId = obj.announcementChannelId || null;
+        // Migrasi dari versi lama: pesan board status (V2) bisa langsung
+        // di-edit jadi board gabungan, jadi id-nya dipakai ulang. Pesan
+        // leaderboard lama di channel ranking tidak dipakai lagi.
+        announcementMessageId = obj.announcementMessageId || obj.statusMessageId || null;
+        if (!announcementChannelId && obj.statusChannelId) {
+            announcementChannelId = String(obj.statusChannelId);
+        }
 
     } catch (err) {
         console.error("LOAD DATA ERROR:", err);
@@ -66,10 +84,11 @@ function loadData() {
 // ================= SAVE DATA =================
 function saveData() {
     try {
+        ensureDataDir();
         const obj = {
             handlers: Object.fromEntries(handlers),
-            rankingChannelId,
-            rankingMessageId
+            announcementChannelId,
+            announcementMessageId
         };
         fs.writeFileSync(dataPath, JSON.stringify(obj, null, 2));
     } catch (err) {
@@ -81,6 +100,10 @@ function saveData() {
 function joinHandler(userId, maxJob) {
     maxJob = Number(maxJob);
     if (!maxJob || maxJob <= 0) return false;
+
+    // Hormati batas dari admin panel (dipakai juga oleh validasi /join).
+    const limit = require("./config").getMaxJobLimit();
+    if (maxJob > limit) return false;
 
     // Jika user lama ada di JSON, ambil totalDone & services lama
     let oldData = handlers.get(userId);
@@ -94,6 +117,7 @@ function joinHandler(userId, maxJob) {
     });
 
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -105,6 +129,36 @@ function getHandler(userId) {
         ...data,
         currentJob: data.jobs.length
     };
+}
+
+/**
+ * Leave: lepas status handler. Job aktif dipotong dari totalDone (sesuai
+ * aturan lama), maxJob & services dikosongkan → handler masuk grup Offline
+ * di board. Semua lewat sini supaya board announcement selalu diberi tahu.
+ *
+ * @param {string} userId
+ * @returns {{totalDone: number, deducted: boolean, currentJob: number}|null}
+ *          null kalau user belum terdaftar
+ */
+function leaveHandler(userId) {
+    const data = handlers.get(userId);
+    if (!data) return null;
+
+    const currentJob = Array.isArray(data.jobs) ? data.jobs.length : 0;
+    const currentTotalDone = Number(data.totalDone) || 0;
+    const newTotalDone = currentJob > 0
+        ? Math.max(0, currentTotalDone - currentJob)
+        : currentTotalDone;
+
+    data.totalDone = newTotalDone;
+    data.jobs = [];
+    data.maxJob = 0;
+    data.currentJob = 0;
+    data.services = [];
+
+    saveData();
+    notifyBoardChanged();
+    return { totalDone: newTotalDone, deducted: currentJob > 0, currentJob };
 }
 
 function getAllHandlers() {
@@ -130,6 +184,7 @@ function removeHandler(userId) {
     });
 
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -148,8 +203,10 @@ function updateHandler(userId, partial) {
 
     if (partial.maxJob !== undefined) {
         const maxJob = Number(partial.maxJob);
-        if (!Number.isInteger(maxJob) || maxJob < 0 || maxJob > 5) {
-            throw new Error("maxJob harus angka 0-5.");
+        // Admin panel boleh set 0 (handler nonaktif) sampai batas dari config.
+        const limit = require("./config").getMaxJobLimit();
+        if (!Number.isInteger(maxJob) || maxJob < 0 || maxJob > limit) {
+            throw new Error(`maxJob harus angka 0-${limit}.`);
         }
         data.maxJob = maxJob;
     }
@@ -171,6 +228,7 @@ function updateHandler(userId, partial) {
     }
 
     saveData();
+    notifyBoardChanged();
     return getHandler(userId);
 }
 
@@ -186,6 +244,7 @@ function resetHandler(userId) {
     data.jobs = [];
     data.currentJob = 0;
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -198,6 +257,7 @@ function deleteHandler(userId) {
     if (!handlers.has(userId)) return false;
     handlers.delete(userId);
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -216,6 +276,7 @@ function upsertHandler(userId, data = {}) {
         totalDone: Number(data.totalDone) || 0
     });
     saveData();
+    notifyBoardChanged();
     return getHandler(userId);
 }
 
@@ -226,12 +287,12 @@ function upsertHandler(userId, data = {}) {
  */
 function exportData() {
     return {
-        format: "bot-barokah-backup",
+        format: "aio-helper-backup",
         version: 1,
         exportedAt: new Date().toISOString(),
         handlers: Object.fromEntries(handlers),
-        rankingChannelId,
-        rankingMessageId
+        announcementChannelId,
+        announcementMessageId
     };
 }
 
@@ -265,10 +326,11 @@ function importData(payload) {
     handlers.clear();
     for (const [id, data] of validated) handlers.set(id, data);
 
-    if (payload.rankingChannelId) rankingChannelId = String(payload.rankingChannelId);
-    if (payload.rankingMessageId) rankingMessageId = String(payload.rankingMessageId);
+    if (payload.announcementChannelId) announcementChannelId = String(payload.announcementChannelId);
+    if (payload.announcementMessageId) announcementMessageId = String(payload.announcementMessageId);
 
     saveData();
+    notifyBoardChanged();
     console.log(`📥 Restore backup: ${validated.size} handler.`);
     return validated.size;
 }
@@ -279,6 +341,7 @@ function addService(userId, serviceName) {
 
     if (!data.services.includes(serviceName)) data.services.push(serviceName);
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -295,6 +358,7 @@ function addJob(userId, jobData) {
     data.totalDone = (Number(data.totalDone) || 0) + 1;
 
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
@@ -306,47 +370,79 @@ function removeJob(userId, jobIndex) {
     data.currentJob = data.jobs.length;
 
     saveData();
+    notifyBoardChanged();
     return true;
 }
 
-// ================= RANKING =================
-function setRankingChannel(id) {
-    rankingChannelId = id;
+// ================= BOARD ANNOUNCEMENT GABUNGAN =================
+// Board announcement gabungan (status + ranking) di SATU channel & SATU pesan.
+// Kolom handlerData dulu, lalu fallback ke config admin panel.
+function resolveAnnouncementChannelId() {
+    return announcementChannelId || require("./config").getConfig().announcementChannelId || null;
+}
+
+function setAnnouncementChannel(id) {
+    announcementChannelId = id || null;
     saveData();
 }
 
-function getRankingChannel() {
-    return rankingChannelId;
+function getAnnouncementChannel() {
+    return resolveAnnouncementChannelId();
 }
 
-function setRankingMessage(id) {
-    rankingMessageId = id;
+/** Id pesan board announcement (null = belum pernah dipasang). */
+function setAnnouncementMessage(id) {
+    announcementMessageId = id || null;
     saveData();
 }
 
-function getRankingMessage() {
-    return rankingMessageId;
+function getAnnouncementMessage() {
+    return announcementMessageId;
 }
 
 // ================= SYNC DARI CHANNEL RANKING =================
 /**
- * Gabungkan content + deskripsi embed sebuah pesan jadi satu teks.
+ * Gabungkan semua teks sebuah pesan jadi satu string.
+ *
+ * Tiga bentuk pesan yang didukung:
+ *   1. Components V2 (board sekarang): teks ada di msg.components →
+ *      ditelusuri rekursif (Container → Section → TextDisplay type 10).
+ *   2. Pesan lama ber-embed: msg.embeds[].description.
+ *   3. Pesan teks biasa: msg.content.
+ *
  * @param {object} msg
  * @returns {string}
  */
 function messageText(msg) {
-    return [
-        msg.content || "",
-        ...(msg.embeds || []).map(e => e.description || "")
-    ].join("\n");
+    const parts = [];
+
+    if (msg.content) parts.push(msg.content);
+    for (const e of msg.embeds || []) {
+        if (e.description) parts.push(e.description);
+    }
+
+    // Components V2: telusuri pohon komponen, ambil content TextDisplay.
+    const walk = (node) => {
+        if (!node || typeof node !== "object") return;
+        // builder instance menyimpan teks di .data.content,
+        // raw API (bentuk dari Discord) langsung di .content
+        if (node.content) parts.push(node.content);
+        if (node.data && node.data.content) parts.push(node.data.content);
+        if (Array.isArray(node.components)) node.components.forEach(walk);
+        if (node.data && Array.isArray(node.data.components)) node.data.components.forEach(walk);
+    };
+    for (const c of msg.components || []) walk(c);
+
+    return parts.join("\n");
 }
 
 /**
- * Parsing entry leaderboard dari teks embed.
- * Format yang ditulis updateLeaderboardEmbed:
- *   🤖 **Handler :**
- *    <@USERID>
- *   📊 **Total Job :** NUM
+ * Parsing entry leaderboard dari teks pesan.
+ *
+ * Dua bentuk yang didukung:
+ *   1. Board gabungan (lib/board.js):  `🥇 <@USERID> 30 · 🥈 <@USERID> 12`
+ *   2. Board lama:                     `<@USERID>\n> 📊 **Total Job** — 30`
+ *
  * @param {string} text
  * @returns {Array<{userId: string, totalDone: number}>}
  */
@@ -354,20 +450,30 @@ function parseLeaderboard(text) {
     const results = [];
     if (!text) return results;
 
-    // Tangkap pasangan: mention user lalu angka Total Job setelahnya
-    const pattern = /<@!?(\d{5,25})>[\s\S]*?📊\s*\*\*Total Job\s*:?\*\*\s*:?(\d+)/g;
+    // Bentuk 1: chip ranking — mention langsung diikuti angkanya (boleh
+    // dibungkus markdown tebal `**N**`). Baris status (`🟢 <@id> · 0/2 · …`)
+    // tidak match karena setelah mention ada ` · ` dan bukan angka polos.
+    const chip = /<@!?(\d{5,25})>[ \t]+\*{0,2}(\d+)\*{0,2}(?=[ \t]*(?:·|$|\n))/g;
     let match;
-    while ((match = pattern.exec(text)) !== null) {
+    while ((match = chip.exec(text)) !== null) {
+        results.push({ userId: match[1], totalDone: Number(match[2]) });
+    }
+    if (results.length > 0) return results;
+
+    // Bentuk 2 (kompatibilitas): mention lalu baris `📊 **Total Job** — NUM`.
+    const legacy = /<@!?(\d{5,25})>[ \t]*\n[ \t]*>?[ \t]*📊\s*\*\*Total Job\s*:?\*\*\s*[—–:-]?\s*(\d+)/g;
+    while ((match = legacy.exec(text)) !== null) {
         results.push({ userId: match[1], totalDone: Number(match[2]) });
     }
     return results;
 }
 
 /**
- * Ambil data handler dari channel ranking di Discord, lalu REPLACE data lokal.
+ * Ambil data handler dari channel announcement di Discord, lalu REPLACE data lokal.
  * Berguna saat pindah server Railway / data lokal ter-reset: leaderboard di
- * channel ranking jadi sumber kebenaran. Setelah data diganti, embed
- * leaderboard di channel ikut di-refresh agar tampil sinkron.
+ * board announcement jadi sumber kebenaran. Setelah data diganti, board ikut
+ * di-refresh agar tampil sinkron.
+ *
  * @param {object} guild Discord guild
  * @returns {Promise<{updated: number, entries: Array}>}
  * @throws {Error} jika channel tidak ditemukan / leaderboard kosong
@@ -375,23 +481,21 @@ function parseLeaderboard(text) {
 async function syncFromRankingChannel(guild) {
     if (!guild) throw new Error("Harus dijalankan di server.");
 
-    // Prioritas channel: data tersimpan > config admin panel
-    const config = require("./config");
-    const channelId = rankingChannelId || config.getConfig().rankingChannelId;
+    const channelId = resolveAnnouncementChannelId();
     if (!channelId) {
-        throw new Error("Channel ranking belum diatur. Atur di admin panel atau jalankan /ranking dulu.");
+        throw new Error("Channel announcement belum diatur. Atur di admin panel.");
     }
-    if (!rankingChannelId) setRankingChannel(channelId);
+    if (!announcementChannelId) setAnnouncementChannel(channelId);
 
     const channel = await guild.channels.fetch(channelId).catch(() => null);
     if (!channel || !channel.isTextBased()) {
-        throw new Error("Channel ranking tidak ditemukan atau bukan channel teks.");
+        throw new Error("Channel announcement tidak ditemukan atau bukan channel teks.");
     }
 
-    // 1) Coba pesan leaderboard yang pernah tersimpan
+    // 1) Coba pesan board yang pernah tersimpan
     let entries = [];
-    if (rankingMessageId) {
-        const msg = await channel.messages.fetch(rankingMessageId).catch(() => null);
+    if (announcementMessageId) {
+        const msg = await channel.messages.fetch(announcementMessageId).catch(() => null);
         if (msg) entries = parseLeaderboard(messageText(msg));
     }
 
@@ -403,7 +507,7 @@ async function syncFromRankingChannel(guild) {
                 const found = parseLeaderboard(messageText(m));
                 if (found.length > 0) {
                     entries = found;
-                    setRankingMessage(m.id); // pin agar sync berikutnya langsung ketemu
+                    setAnnouncementMessage(m.id); // pin agar sync berikutnya langsung ketemu
                     break;
                 }
             }
@@ -411,7 +515,7 @@ async function syncFromRankingChannel(guild) {
     }
 
     if (entries.length === 0) {
-        throw new Error("Tidak menemukan leaderboard di channel ranking. Jalankan /ranking dulu untuk membuatnya.");
+        throw new Error("Tidak menemukan leaderboard di channel announcement. Publikasikan board dulu.");
     }
 
     // REPLACE totalDone mengikuti leaderboard (sesuai sumber kebenaran di channel)
@@ -428,60 +532,13 @@ async function syncFromRankingChannel(guild) {
         updated++;
     }
     saveData();
+    notifyBoardChanged();
     console.log(`🔄 Sync dari channel ranking: ${updated} handler di-replace.`);
-
-    // 3) Refresh embed leaderboard di channel agar mengikuti data terbaru
-    await updateLeaderboardEmbed(guild);
 
     return { updated, entries };
 }
 
-// ================= LEADERBOARD =================
-async function updateLeaderboardEmbed(guild) {
-    try {
-        if (!guild) return;
-        if (!rankingChannelId || !rankingMessageId) return;
-
-        const channel = await guild.channels.fetch(rankingChannelId).catch(() => null);
-        if (!channel || !channel.isTextBased()) return;
-
-        const allHandlers = Object.fromEntries(handlers);
-
-        const sortedHandlers = Object.entries(allHandlers)
-            .sort((a, b) => (b[1].totalDone || 0) - (a[1].totalDone || 0));
-
-        let description = "━━━━━━━━━━━━━━\n**LeaderBoard Handler!**\n━━━━━━━━━━━━━━\n";
-        for (const [userId, data] of sortedHandlers) {
-            const totalDone = data.totalDone || 0;
-            description += 
-`🤖 **Handler :**
- <@${userId}> 
-📊 **Total Job :** ${totalDone}
-━━━━━━━━━━━━━━
-`;
-        }
-        description += "";
-
-        const embed = new EmbedBuilder()
-            .setColor(0x5865F2)
-            .setDescription(description)
-            .setTimestamp();
-
-        const message = await channel.messages.fetch(rankingMessageId).catch(() => null);
-        if (message) {
-            await message.edit({ embeds: [embed] });
-        } else {
-            const newMsg = await channel.send({ embeds: [embed] });
-            setRankingMessage(newMsg.id);
-        }
-
-    } catch (err) {
-        console.error("❌ ERROR UPDATE LEADERBOARD:", err);
-    }
-}
-
 // ================= INIT =================
-seedInitialData();
 loadData();
 
 // ================= EXPORT =================
@@ -490,16 +547,16 @@ module.exports = {
     saveData,
     joinHandler,
     getHandler,
+    leaveHandler,
     getAllHandlers,
     removeHandler,
     addService,
     addJob,
     removeJob,
-    setRankingChannel,
-    getRankingChannel,
-    setRankingMessage,
-    getRankingMessage,
-    updateLeaderboardEmbed,
+    setAnnouncementChannel,
+    getAnnouncementChannel,
+    setAnnouncementMessage,
+    getAnnouncementMessage,
     updateHandler,
     resetHandler,
     deleteHandler,

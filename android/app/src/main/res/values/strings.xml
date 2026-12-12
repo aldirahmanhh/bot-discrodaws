@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Bot Barokah</string>
+    <string name="notif_channel_id">bot_barokah_service</string>
+    <string name="notif_channel_name">Bot Service</string>
+    <string name="notif_title_running">Bot Barokah berjalan</string>
+    <string name="notif_text_running">Discord bot aktif di latar belakang</string>
+    <string name="notif_action_stop">STOP</string>
+    <string name="notif_action_open">BUKA</string>
+</resources>

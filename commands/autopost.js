@@ -13,7 +13,7 @@ const {
     PermissionFlagsBits
 } = require("discord.js");
 
-const { buildEntryContainer } = require("../admin/autopost/builders");
+const { buildEntryContainer, findEntryPanelMessage } = require("../admin/autopost/builders");
 const store = require("../Data/autopostStore");
 
 module.exports = {
@@ -69,10 +69,47 @@ module.exports = {
 
         const { container } = buildEntryContainer(client);
 
-        await targetChannel.send({
+        // Panel entry per channel di-edit in-place supaya update teks/warning
+        // tidak menumpuk pesan lama. Pesan yang sudah dihapus → kirim ulang.
+        // Urutan deteksi panel lama:
+        //   1. ID tercatat di store (panel yang dikirim setelah fitur ini)
+        //   2. Scan pesan channel mencari tombol "ap_open_my_panel"
+        //      (panel lama yang dikirim sebelum ID-nya dicatat)
+        // Panel ketemu → edit in-place. Panel lama duplikat ikut dibersihkan.
+        let panelMsg = null;
+        const existingId = store.getEntryPanel(targetChannel.id);
+        if (existingId) {
+            panelMsg = await targetChannel.messages.fetch(existingId).catch(() => null);
+        }
+        let duplicates = [];
+        if (!panelMsg) {
+            const found = await findEntryPanelMessage(targetChannel);
+            if (found) {
+                panelMsg = found.message;
+                duplicates = found.duplicates;
+            }
+        }
+
+        if (panelMsg) {
+            // Edit pesan V2 WAJIB menyertakan flag IsComponentsV2 lagi.
+            await panelMsg.edit({
+                flags: MessageFlags.IsComponentsV2,
+                components: [container]
+            });
+            store.setEntryPanel(targetChannel.id, panelMsg.id);
+            for (const dup of duplicates) {
+                await dup.delete().catch(() => {});
+            }
+            return interaction.editReply({
+                content: `✅ AutoPost panel di ${targetChannel} sudah diperbarui.`
+            });
+        }
+
+        const sent = await targetChannel.send({
             flags: MessageFlags.IsComponentsV2,
             components: [container]
         });
+        store.setEntryPanel(targetChannel.id, sent.id);
 
         return interaction.editReply({
             content: `✅ AutoPost panel has been posted to ${targetChannel}.`

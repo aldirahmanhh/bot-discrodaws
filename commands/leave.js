@@ -1,75 +1,86 @@
-// File: leave.js
-const { EmbedBuilder } = require("discord.js");
-const handler = require("../Data/handlerData"); // pakai handlerData.js
+const handler = require("../Data/handlerData");
+const guard = require("../lib/guard");
+const { card, COLORS } = require("../lib/card");
+const { emoji, setGuild } = require("../lib/emoji");
 
 module.exports = {
-name: "leave",
-description: "Exit Handler State - TotalDone reduced according to currentJob",
+    name: "leave",
+    description: "Exit Handler State - TotalDone reduced according to currentJob",
 
-async execute(interaction) {  
-    try {  
-        // Biar gak timeout  
-        await interaction.deferReply();  
+    async execute(interaction) {
+        try {
+            await interaction.deferReply();
 
-        // ================= AMBIL DATA HANDLER LANGSUNG DARI MAP =================  
-        const allHandlers = handler.getAllHandlers();  
-        const data = allHandlers[interaction.user.id];  
+            if (!interaction.guild) {
+                return interaction.editReply({ content: "❌ Command ini hanya bisa dipakai di server." });
+            }
 
-        if (!data) {  
-            const embed = new EmbedBuilder()  
-                .setColor(0x5865F2)  
-                .setTitle("❌ Leave Gagal")  
-                .setDescription("You have not joined as a handler, you cannot leave..");  
+            setGuild(interaction.guild);
 
-            return interaction.editReply({ embeds: [embed] });  
-        }  
+            // Guard: khusus handler (superuser selalu lolos).
+            if (!(await guard.requireHandler(interaction))) return;
 
-        // ================= HITUNG TOTAL DONE BARU SESUAI CURRENT JOB =================  
-        const currentTotalDone = data.totalDone || 0;  
-        const currentJob = data.currentJob || data.jobs.length || 0;  
-        let newTotalDone = currentTotalDone;  
+            const allHandlers = handler.getAllHandlers();
+            const data = allHandlers[interaction.user.id];
 
-        if (currentJob > 0) {  
-            newTotalDone = Math.max(0, currentTotalDone - currentJob);  
-            data.totalDone = newTotalDone; // update dulu ke Map & JSON  
-            handler.saveData();  
-        }  
+            // Entry sisa dari leave sebelumnya (maxJob 0, tanpa job/service)
+            // dianggap belum join — jangan biarkan /leave "sukses" dua kali.
+            const actuallyJoined = data
+                && (data.maxJob > 0 || (data.jobs && data.jobs.length > 0) || (data.services && data.services.length > 0));
 
-        // ================= RESET JOBS, MAXJOB, SERVICES =================  
-        data.jobs = [];  
-        data.maxJob = 0;  
-        data.currentJob = 0;  
-        data.services = [];  
+            if (!actuallyJoined) {
+                return interaction.editReply(card({
+                    heading: `## ${emoji("error")} Leave Gagal`,
+                    lines: ["Kamu belum join sebagai handler, jadi tidak bisa leave."],
+                    color: COLORS.danger
+                }));
+            }
 
-        // ================= SIMPAN KEMBALI =================  
-        handler.saveData();  
+            // Mutasi lewat handlerData.leaveHandler: data tersimpan DAN board
+            // announcement diberi tahu (notifyBoardChanged) — dulu /leave
+            // menyunting data langsung sehingga board tidak pernah update.
+            const result = handler.leaveHandler(interaction.user.id);
 
-        // ================= EMBED BALAS KE USER =================  
-        const embed = new EmbedBuilder()  
-            .setColor(0x5865F2)  
-            .setTitle("✅ Handler Left")  
-            .setDescription(  
-`👤 **Handler :**
- ${interaction.user} 
-Hooray you successfully exited the handler state. 
-📊 **Total Done :** ${newTotalDone} 
-⚠️ All unfinished jobs have been deducted from Total Done.`);
+            const newTotalDone = result.totalDone;
+            const currentJob = result.currentJob;
+            const deducted = result.deducted;
 
-        await interaction.editReply({ embeds: [embed] });  
 
-    } catch (error) {  
-        console.error("LEAVE ERROR:", error);  
+            const payload = card({
+                heading: `## ${emoji("done")} Handler Left`,
+                thumbnail: interaction.user.displayAvatarURL({ extension: "png", size: 128 }),
+                fields: [
+                    { label: `${emoji("bot")} Handler`, value: `${interaction.user}` },
+                    { label: `${emoji("note")} Total Done`, value: String(newTotalDone) }
+                ],
+                lines: [
+                    deducted
+                        ? `⚠️ ${currentJob} job yang belum selesai dipotong dari Total Done.`
+                        : "> Semua job sudah selesai, Total Done tidak berubah."
+                ],
+                footer: "AIO Helper • status handler dilepas",
+                color: deducted ? COLORS.danger : COLORS.muted
+            });
 
-        if (!interaction.replied && !interaction.deferred) {  
-            await interaction.reply({  
-                content: "❌ Terjadi error pada sistem.",  
-                ephemeral: true  
-            });  
-        } else if (interaction.deferred && !interaction.replied) {  
-            await interaction.editReply({  
-                content: "❌ Terjadi error setelah proses."  
-            });  
-        }  
-    }  
-}  
+            await interaction.editReply(payload);
+
+        } catch (error) {
+            console.error("LEAVE ERROR:", error);
+
+            try {
+                if (!interaction.replied && !interaction.deferred) {
+                    await interaction.reply({
+                        content: "❌ Terjadi error pada sistem.",
+                        flags: 64
+                    });
+                } else if (interaction.deferred && !interaction.replied) {
+                    await interaction.editReply({
+                        content: "❌ Terjadi error setelah proses."
+                    });
+                }
+            } catch (replyErr) {
+                console.error("❌ Gagal kirim balasan error /leave:", replyErr);
+            }
+        }
+    }
 };

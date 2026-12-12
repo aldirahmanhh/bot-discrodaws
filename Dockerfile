@@ -1,4 +1,4 @@
-# Bot Barokah — Railway deploy
+# AIO Helper — Railway deploy
 # Multi-stage: hasil image kecil, publish lebih cepat dari Nixpacks.
 FROM node:20-alpine AS deps
 WORKDIR /app

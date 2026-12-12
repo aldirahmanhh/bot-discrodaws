@@ -1,5 +1,29 @@
 require("dotenv").config();
 
+// Pasang pengaman exit PALING AWAL. Di Android, engine Node berjalan di dalam
+// proses aplikasi: satu process.exit() membunuh seluruh app dan user melihat
+// "force close" tanpa pesan. Lihat lib/android-exit-guard.js.
+try {
+    require("./lib/android-exit-guard").install();
+} catch (err) {
+    console.warn("[exit-guard] gagal dipasang:", err && err.message);
+}
+
+// HARUS paling awal, sebelum discord.js/discord-api-types dimuat. Node tertanam
+// di Android (nodejs-mobile 18.20.4) dibangun TANPA ICU, sehingga semua
+// Unicode property escape (\p{L}, \p{Letter}, ...) gagal dikompilasi dan
+// mematikan seluruh proses aplikasi (force close). Regex bermasalah sudah
+// ditulis ulang saat bundling; modul ini memeriksa sisa pola dan memberi
+// peringatan yang bisa ditindaklanjuti. Lihat lib/node18-compat.js.
+try {
+    const compat = require("./lib/node18-compat").apply();
+    if (compat.warning) {
+        console.warn("[compat] " + compat.warning);
+    }
+} catch (err) {
+    console.warn("[compat] pemeriksaan Node 18 gagal:", err && err.message);
+}
+
 // Pasang log capture paling awal agar semua output tertangkap admin panel
 const { hookConsole } = require("./admin/logStore");
 hookConsole();
@@ -9,7 +33,9 @@ const path = require("path");
 const { Client, Collection, GatewayIntentBits } = require("discord.js");
 
 const client = new Client({
-    intents: [GatewayIntentBits.Guilds]
+    intents: [
+        GatewayIntentBits.Guilds
+    ]
 });
 
 client.commands = new Collection();
@@ -100,16 +126,57 @@ process.on("uncaughtException", (err) => {
 const { startAdminServer } = require("./admin/server");
 
 // ================= LOGIN =================
+// Token kosong BUKAN alasan mematikan proses: di Android proses ini adalah
+// aplikasi itu sendiri. Panel dinyalakan dulu supaya user bisa membuka panel
+// dan melihat pesan errornya, lalu login dilewati.
 if (!process.env.TOKEN) {
     console.error("❌ TOKEN tidak ditemukan. Set environment variable TOKEN terlebih dahulu.");
-    process.exit(1);
+    console.error("   Bot tidak login, tapi panel tetap dibuka agar bisa diperiksa.");
+    startAdminServer(client);
+    return;
 }
 
+// Panel dinyalakan SEBELUM login Discord. Kalau token salah / Discord down,
+// proses tetap hidup dan panel tetap bisa dibuka untuk melihat log & status —
+// penting di mode host Android, di mana tidak ada terminal untuk membaca error.
+startAdminServer(client);
+
 client.login(process.env.TOKEN)
-    .then(() => {
+    .then(async () => {
         console.log("🔑 Bot berhasil login.");
+
         // Berikan client ke engine AutoPost untuk DM notifikasi error posting.
         require("./admin/autopost/engine").setClient(client);
-        startAdminServer(client);
+        // Board Announcement gabungan (status + ranking): setClient() di
+        // admin/handlerBoard.js menangani publish awal, flush perubahan yang
+        // tertahan saat belum ready, dan menyalakan auto-refresh berkala —
+        // semuanya pada event clientReady supaya aman dari startup race.
+        require("./admin/handlerBoard").setClient(client);
+
+
+        // Mode host Android: user tidak punya akses terminal, jadi slash command
+        // didaftarkan otomatis sekali setiap start. Idempotent (PUT = replace),
+        // jadi aman dipanggil berulang.
+        // Dibungkus try/catch SENDIRI: deploy gagal (rate limit / modul hilang)
+        // tidak boleh menggagalkan sisa inisialisasi.
+        if (process.env.AUTO_DEPLOY_COMMANDS === "1") {
+            try {
+                await require("./deploy-commands").deployCommands({ quiet: true });
+            } catch (err) {
+                console.error("⚠️ Auto deploy command dilewati:", err.message);
+            }
+        }
+
+        // Kirim DM ke superuser berisi link panel (+ link tunnel kalau aktif).
+        // Dijalankan paling akhir dan dibungkus try/catch sendiri supaya
+        // kegagalan DM/tunnel tidak memengaruhi bot yang sudah online.
+        try {
+            const { notifyStartup } = require("./admin/startupDM");
+            const res = await notifyStartup(client);
+            if (res.url) console.log(`🌍 Panel publik: ${res.url}`);
+            console.log(`📩 DM startup: ${res.sent} terkirim, ${res.failed} gagal.`);
+        } catch (err) {
+            console.error("⚠️ Notifikasi startup dilewati:", err.message);
+        }
     })
     .catch(err => console.error("❌ Gagal login bot:", err));

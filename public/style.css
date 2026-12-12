@@ -330,7 +330,8 @@ body {
     margin-bottom: 8px;
 }
 
-.field input {
+.field input,
+.field textarea {
     width: 100%;
     padding: 12px 14px;
     font-family: var(--font-mono);
@@ -344,12 +345,21 @@ body {
     transition: border-color 0.2s, border-left-color 0.2s;
 }
 
-.field input:focus {
+/* Textarea catatan board: boleh di-resize vertikal, baris tidak dipaksa 1. */
+.field textarea {
+    resize: vertical;
+    min-height: 110px;
+    line-height: 1.6;
+}
+
+.field input:focus,
+.field textarea:focus {
     border-color: var(--line);
     border-left-color: var(--amber);
 }
 
-.field input::placeholder { color: var(--text-faint); }
+.field input::placeholder,
+.field textarea::placeholder { color: var(--text-faint); }
 
 .field small {
     display: block;
@@ -428,6 +438,7 @@ body {
 
 .status-msg.ok { color: var(--phosphor); }
 .status-msg.err { color: var(--alert); }
+.status-msg.warn { color: var(--amber); }
 
 .error-msg {
     font-family: var(--font-mono);
@@ -896,16 +907,154 @@ body {
 .badge.s-down { background: rgba(255, 92, 71, 0.10); color: var(--alert); border-color: rgba(255, 92, 71, 0.3); }
 
 /* ============================================================
+   STATUS BOARD (ANNOUNCEMENT HANDLER)
+   ============================================================ */
+.board-state {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+}
+
+.badge.badge-on {
+    background: rgba(126, 224, 138, 0.12);
+    color: var(--phosphor);
+    border-color: rgba(126, 224, 138, 0.3);
+}
+.badge.badge-wait {
+    background: rgba(255, 184, 76, 0.12);
+    color: var(--amber);
+    border-color: rgba(255, 184, 76, 0.3);
+}
+.badge.badge-off {
+    background: rgba(255, 92, 71, 0.10);
+    color: var(--alert);
+    border-color: rgba(255, 92, 71, 0.3);
+}
+
+.board-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-faint);
+    letter-spacing: 0.03em;
+    word-break: break-word;
+}
+
+.emoji-desc { margin-top: 28px; }
+
+.emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0 18px;
+}
+
+.emoji-grid .form-actions { grid-column: 1 / -1; }
+
+.emoji-grid .field input {
+    font-size: 18px;
+    text-align: center;
+}
+
+/* ============================================================
    RESPONSIVE
    ============================================================ */
 @media (max-width: 640px) {
     .panel { padding: 22px 18px; }
     .content { padding: 16px 14px 60px; }
     .topbar { padding: 14px 16px; }
-    .tabs { padding: 14px 14px 0; }
-    .tab { padding: 10px 12px 12px; font-size: 12px; }
+    /* 5 tab tidak muat di 360dp — jadikan strip yang bisa di-scroll horizontal
+       (dipakai juga oleh app Android yang meng-embed panel ini di WebView). */
+    .tabs {
+        padding: 14px 10px 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        padding: 10px 12px 12px;
+        font-size: 12px;
+    }
+    .tab-idx { display: none; }
     .handler-card { flex-direction: column; align-items: stretch; }
     .handler-stats { gap: 20px; }
     .ac-card { flex-direction: column; align-items: stretch; }
     .brand-text span { display: none; }
+    /* 16px mencegah WebView mobile auto-zoom saat field difokus. */
+    .field input,
+    .field select,
+    .login-form input { font-size: 16px; }
 }
+
+/* Login owner (ID Discord) — tersembunyi sampai dipicu. */
+.secret-login {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px dashed var(--amber-dim);
+}
+.secret-login.hidden { display: none; }
+.login-title { cursor: default; user-select: none; }
+
+/* Daftar superuser di tab SYSTEM. */
+.superuser-list {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+.superuser-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 12px;
+    border: 1px solid var(--line, #2a2a2a);
+    background: rgba(255, 255, 255, 0.02);
+    font-family: var(--mono, monospace);
+    font-size: 13px;
+}
+.superuser-list .su-tag {
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    padding: 2px 6px;
+    border: 1px solid var(--amber-dim);
+    color: var(--amber);
+}
+.superuser-list .su-remove {
+    background: none;
+    border: 1px solid var(--alert);
+    color: var(--alert);
+    padding: 3px 8px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.superuser-list .su-remove[disabled] {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+/* Tunnel: baris URL + tombol salin. */
+.tunnel-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 0;
+    flex-wrap: wrap;
+}
+.tunnel-url {
+    flex: 1 1 260px;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line, #2a2a2a);
+    background: rgba(255, 255, 255, 0.02);
+    font-family: var(--mono, monospace);
+    font-size: 13px;
+    color: var(--amber);
+    overflow-wrap: anywhere;
+}
+.tunnel-url.empty { color: var(--muted, #777); }
