@@ -30,12 +30,70 @@ hookConsole();
 
 const fs = require("fs");
 const path = require("path");
-const { Client, Collection, GatewayIntentBits } = require("discord.js");
+const { Client, Collection, GatewayIntentBits, IntentsBitField } = require("discord.js");
+const handlerData = require("./Data/handlerData");
+const { handleAfkMessage } = require("./lib/afk");
 
 const client = new Client({
     intents: [
-        GatewayIntentBits.Guilds
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMembers,
+        GatewayIntentBits.GuildMessages
     ]
+});
+
+// Fallback otomatis jika "Server Members Intent" belum diaktifkan di Discord Developer Portal
+// (close code 4014 = DisallowedIntents), supaya bot tetap online dan bisa memberi pesan jelas di log panel.
+let fallingBackMembersIntent = false;
+client.on("shardDisconnect", async (event) => {
+    if (
+        event &&
+        event.code === 4014 &&
+        !fallingBackMembersIntent &&
+        client.options.intents.has(GatewayIntentBits.GuildMembers)
+    ) {
+        fallingBackMembersIntent = true;
+        console.warn(
+            "⚠️ [INTENT] Server Members Intent belum diaktifkan di Discord Developer Portal " +
+            "(Bot > Privileged Gateway Intents). Login ulang tanpa GuildMembers agar bot tetap online — " +
+            "aktifkan Server Members Intent lalu restart bot supaya auto-detect role handler jalan penuh."
+        );
+        try {
+            client.options.intents = new IntentsBitField([
+                GatewayIntentBits.Guilds,
+                GatewayIntentBits.GuildMessages
+            ]);
+            if (client.ws._ws) {
+                await client.ws._ws.destroy().catch(() => {});
+                client.ws._ws = null;
+            }
+            client.ws.shards.clear();
+            client.ws.destroyed = false;
+            await client.ws.connect();
+        } catch (err) {
+            console.error("❌ Gagal reconnect fallback tanpa GuildMembers:", err);
+        }
+    }
+});
+
+// Sync real-time saat member baru masuk / role member berubah / member keluar server.
+client.on("guildMemberAdd", (member) => {
+    handlerData.syncSingleMemberRole(member);
+});
+
+client.on("guildMemberUpdate", (_oldMember, newMember) => {
+    handlerData.syncSingleMemberRole(newMember);
+});
+
+client.on("guildMemberRemove", (member) => {
+    handlerData.syncSingleMemberRole(member, { removedFromGuild: true });
+});
+
+// ================= MESSAGE HANDLER (AFK) =================
+client.on("messageCreate", (message) => {
+    handleAfkMessage(message).catch((err) => {
+        console.error("❌ AFK message handler error:", err);
+    });
 });
 
 client.commands = new Collection();
@@ -68,6 +126,10 @@ client.once("clientReady", () => { // FIX: ready → clientReady
 
 // ================= INTERACTION HANDLER =================
 client.on("interactionCreate", async (interaction) => {
+    if (interaction.guild && interaction.member) {
+        handlerData.syncSingleMemberRole(interaction.member);
+    }
+
     // ── AutoPost components (button / modal / select) → router khusus ────
     if (
         interaction.isButton() ||
