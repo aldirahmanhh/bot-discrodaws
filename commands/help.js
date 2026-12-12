@@ -8,6 +8,7 @@ const HELP_TEXT = [
     "**/done** `job` `bukti` — selesaikan job + upload bukti",
     "**/status** — status semua handler",
     "**/ranking** — leaderboard handler",
+    "**/review** `rating` `comment` `[handler]` — review jasa yang sudah selesai (buyer)",
     "**/autopost** `[channel]` — buka panel AutoPost",
     "**/help** — daftar command"
 ].join("\n");

@@ -107,6 +107,34 @@ const commands = [
         .setDescription("See Rank Handler"),
 
 
+    // /review untuk buyer setelah jasa selesai (/done)
+    new SlashCommandBuilder()
+        .setName("review")
+        .setDescription("Review jasa yang sudah selesai")
+        .addIntegerOption(option =>
+            option.setName("rating")
+                .setDescription("Rating 1-5 bintang")
+                .setRequired(true)
+                .addChoices(
+                    { name: "⭐⭐⭐⭐⭐ (5)", value: 5 },
+                    { name: "⭐⭐⭐⭐ (4)", value: 4 },
+                    { name: "⭐⭐⭐ (3)", value: 3 },
+                    { name: "⭐⭐ (2)", value: 2 },
+                    { name: "⭐ (1)", value: 1 }
+                )
+        )
+        .addStringOption(option =>
+            option.setName("comment")
+                .setDescription("Komentar / pengalaman kamu")
+                .setRequired(true)
+                .setMaxLength(500)
+        )
+        .addUserOption(option =>
+            option.setName("handler")
+                .setDescription("Handler yang direview (opsional, default pesanan terakhir)")
+                .setRequired(false)
+        ),
+
     // /autopost dengan opsi channel target (owner-only di handler)
     new SlashCommandBuilder()
         .setName("autopost")

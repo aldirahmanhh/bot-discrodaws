@@ -17,7 +17,10 @@ const DEFAULT_CONFIG = Object.freeze({
     handlerRoleId: "1434214694503055552",    // Role handler (cek di /join, /take, /done)
     logChannelId: "1472619243005546701",     // Channel log /take & /done (satu channel)
     // Channel board announcement gabungan (status + ranking). Kosong = nonaktif.
-    announcementChannelId: ""
+    announcementChannelId: "",
+    // Channel hasil /review buyer. Kosong = bot cari channel bernama "review"
+    // atau membuatnya otomatis saat /review pertama kali dipakai.
+    reviewChannelId: ""
 });
 
 // ================= BATAS MAX JOB =================
@@ -35,7 +38,7 @@ const DISCORD_ID_PATTERN = /^\d{5,25}$/;
 
 // Key yang boleh dikosongkan (string kosong = fitur off), beda dari ID lain
 // yang wajib terisi. announcementChannelId adalah satu-satunya saat ini.
-const OPTIONAL_KEYS = new Set(["announcementChannelId"]);
+const OPTIONAL_KEYS = new Set(["announcementChannelId", "reviewChannelId"]);
 
 // ================= EMOJI GRUP STATUS =================
 // Emoji untuk tiap grup di board status (ready/busy/full/offline).

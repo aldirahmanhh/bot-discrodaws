@@ -5,7 +5,7 @@
     // Field ID utama yang berada di dalam <form id="settings-form">.
     // announcementChannelId TIDAK di sini: input-nya berada di panel terpisah dan
     // dikelola oleh status-channel-form (lihat loadStatusBoard).
-    const SETTINGS_FIELDS = ["handlerRoleId", "logChannelId"];
+    const SETTINGS_FIELDS = ["handlerRoleId", "logChannelId", "reviewChannelId"];
 
     // Emoji grup status board (key sama dengan Data/config.js EMOJI_KEYS).
     const EMOJI_FIELDS = ["ready", "busy", "full", "offline"];

@@ -2,6 +2,7 @@ const { AttachmentBuilder } = require("discord.js");
 const handler = require("../Data/handlerData");
 const config = require("../Data/config");
 const guard = require("../lib/guard");
+const reviews = require("../Data/reviewStore");
 const { card, COLORS } = require("../lib/card");
 const { emoji, setGuild } = require("../lib/emoji");
 
@@ -59,6 +60,13 @@ module.exports = {
             if (!removeSuccess)
                 return interaction.editReply({ content: "❌ Gagal menyelesaikan job." });
 
+            // Catat pesanan selesai supaya buyer bisa /review.
+            reviews.addPending({
+                customerId,
+                handlerId: interaction.user.id,
+                order, howMany, world
+            });
+
             const updatedData = handler.getHandler(interaction.user.id);
             const updatedCurrent = updatedData.currentJob;
             const updatedMax = updatedData.maxJob;
@@ -84,7 +92,10 @@ module.exports = {
                     { label: `${emoji("world")} World`, value: world },
                     { label: `${emoji("status")} Status Job`, value: `(${updatedCurrent}/${updatedMax}) ${statusIcon(updatedCurrent, updatedMax)}` }
                 ],
-                lines: ["📷 **PROOF**\n> Service 100% Completed Successfully."],
+                lines: [
+                    "📷 **PROOF**\n> Service 100% Completed Successfully.",
+                    `⭐ <@${customerId}> puas dengan jasanya? Kasih review pakai **/review** ya!`
+                ],
                 images: [{ url: `attachment://${proofFile.name}` }],
                 footer: "AIO Helper • job selesai",
                 color: COLORS.success
